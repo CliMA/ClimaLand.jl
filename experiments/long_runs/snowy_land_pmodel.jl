@@ -141,12 +141,13 @@ end
 # correct forcing each year, and leave out the first year (two with prognostic LAI). Note that since the Northern hemisphere's winter season is defined as
 # DJF, we simulate from and until the beginning of March so that a full season is
 # included in seasonal metrics.
-start_date = LONGER_RUN ? DateTime("2000-03-01") : DateTime("2008-03-01")
+start_date = LONGER_RUN ? DateTime("2000-03-01") : DateTime("2000-03-01")
 stop_date =
     LONGER_RUN ? DateTime("2019-03-01") :
-    PROGNOSTIC_LAI ? DateTime("2011-03-01") : DateTime("2010-03-01")
+    PROGNOSTIC_LAI ? DateTime("2011-03-01") : DateTime("2006-03-01")
 spin_up_months = PROGNOSTIC_LAI ? 24 : 12
 Δt = 900.0
+
 domain =
     ClimaLand.Domains.global_box_domain(FT; context, mask_threshold = FT(0.99))
 
@@ -173,8 +174,12 @@ diagnostics = ClimaLand.default_diagnostics(
     outdir;
     conservation_period = Day(10),
 )
+set_ic! =
+    ClimaLand.Simulations.make_set_initial_state_from_atmos_and_parameters(
+        model,
+    )
 simulation =
-    LandSimulation(start_date, stop_date, Δt, model; outdir, diagnostics)
+    LandSimulation(start_date, stop_date, Δt, model; set_ic!, outdir, diagnostics)
 @info "Run: Global Soil-Canopy-Snow Model"
 @info "LAI: $(PROGNOSTIC_LAI ? "prognostic (ZhouOptimalLAIModel)" : "prescribed (MODIS)")"
 @info "Resolution: $(domain.nelements)"

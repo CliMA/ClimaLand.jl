@@ -541,6 +541,11 @@ end
     SoilCanopyModel,
     LandModel,
 } p.soil.infiltration
+@diagnostic_compute "z_frost" Union{
+    EnergyHydrology,
+    SoilCanopyModel,
+    LandModel,
+} p.soil.z_frost
 @diagnostic_compute "soil_hydraulic_conductivity" Union{
     SoilCanopyModel,
     LandModel,
@@ -862,9 +867,9 @@ function compute_water_table_depth!(
     end
     out .= Runoff.get_water_table_depth(
         soil.boundary_conditions.top.runoff,
+	soil,
         Y,
         p,
-        soil.domain.fields.depth,
     )
     return out
 end
@@ -924,7 +929,7 @@ function compute_twsa!(out, Y, p, t, land_model::LandModel)
     end
 end
 
-function compute_saturated_height!(
+function compute_water_table_depth!(
     out,
     Y,
     p,
@@ -938,7 +943,7 @@ function compute_saturated_height!(
     end
 
     out .=
-        Runoff.get_saturated_height(soil.boundary_conditions.top.runoff, Y, p)
+        Runoff.get_water_table_depth(soil.boundary_conditions.top.runoff, soil, Y, p)
     return out
 end
 
