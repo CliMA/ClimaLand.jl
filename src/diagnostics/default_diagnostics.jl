@@ -450,7 +450,7 @@ function add_diagnostics!(
     model::EnergyHydrology,
     subcomponent::ClimaLand.Soil.Runoff.TOPMODELRunoff,
 )
-    append!(diagnostics, ["sr", "ssr", "wtd"])
+    append!(diagnostics, ["sr", "ssr", "wtd", "zfr", "sfsat"])
     return nothing
 end
 function add_diagnostics!(

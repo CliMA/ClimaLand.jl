@@ -847,13 +847,24 @@ function define_diagnostics!(land_model, possible_diags)
 
     conditional_add_diagnostic_variable!(
         possible_diags;
-        short_name = "sath",
-        long_name = "Saturated height of soil",
-        standard_name = "saturated_height",
+        short_name = "wtd",
+        long_name = "Water table depth",
+        standard_name = "water_table_depth",
         units = "m",
-        comments = "The integrated height of soil which is saturated (m)",
+        comments = "The depth to the liquid water table, which could be perched.",
         compute! = (out, Y, p, t) ->
-            compute_saturated_height!(out, Y, p, t, land_model),
+            compute_water_table_depth!(out, Y, p, t, land_model),
+    )
+
+    conditional_add_diagnostic_variable!(
+        possible_diags;
+        short_name = "zfr",
+        long_name = "elevation of first impermeable layer",
+        standard_name = "z_frost",
+        units = "m",
+        comments = "None",
+        compute! = (out, Y, p, t) ->
+            compute_z_frost!(out, Y, p, t, land_model),
     )
 
     conditional_add_diagnostic_variable!(
@@ -1116,18 +1127,6 @@ function define_diagnostics!(land_model, possible_diags)
         comments = "Water runoff from below the surface",
         compute! = (out, Y, p, t) ->
             compute_subsurface_runoff!(out, Y, p, t, land_model),
-    )
-
-    # Water table depth
-    conditional_add_diagnostic_variable!(
-        possible_diags;
-        short_name = "wtd",
-        long_name = "Water Table Depth",
-        standard_name = "water_table_depth",
-        units = "m",
-        comments = "Depth below the surface of the water table of TOPMODEL runoff: the depth of the soil column minus the saturated height of liquid water, which is the depth of the column when no layer is saturated.",
-        compute! = (out, Y, p, t) ->
-            compute_water_table_depth!(out, Y, p, t, land_model),
     )
 
     # Total runoff
