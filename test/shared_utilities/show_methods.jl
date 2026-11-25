@@ -210,7 +210,12 @@ end
 
     column = Column(; zlim = FT.((-1.0, 0.0)), nelements = 5)
     f_max = ClimaCore.Fields.zeros(column.space.surface) .+ FT(0.5)
-    topmodel = TOPMODELRunoff{FT}(; f_over = FT(3.28), f_max, R_sb = FT(1e-4))
+    topmodel = TOPMODELRunoff{FT}(;
+        f_over = FT(3.28),
+        f_max,
+        R_sb = FT(1e-4),
+        impedance_cutoff = FT(0.01),
+    )
     out = check_show(topmodel)
     @test occursin("f_max: Field", out)
     @test occursin("TOPMODELSubsurfaceRunoff", out)

@@ -80,7 +80,6 @@ end
     @test typeof(bc.top.runoff) <: Runoff.NoRunoff
     @test :infiltration ∈ propertynames(p.soil)
 
-    @test Runoff.get_saturated_height(bc.top.runoff, Y, p) isa Nothing
     @test Runoff.get_subsurface_runoff(bc.top.runoff, Y, p) isa Nothing
     @test Runoff.get_surface_runoff(bc.top.runoff, Y, p) isa Nothing
     total_runoff = ClimaCore.Fields.ones(surface_space)
@@ -109,8 +108,12 @@ end
     f_max = ClimaCore.Fields.ones(surface_space) .* FT(0.5)
     f_over = FT(3.28) # 1/m
     R_sb = FT(1.484e-4 / 1000) # m/s
-    runoff_model =
-        Runoff.TOPMODELRunoff{FT}(; f_over = f_over, f_max = f_max, R_sb = R_sb)
+    runoff_model = Runoff.TOPMODELRunoff{FT}(;
+        f_over = f_over,
+        f_max = f_max,
+        R_sb = R_sb,
+        impedance_cutoff = FT(0.01),
+    )
     @test Runoff.runoff_vars(runoff_model) == (
         :infiltration,
         :is_saturated,
@@ -118,6 +121,8 @@ end
         :R_ss,
         :R_ess,
         :h∇,
+        :is_impermeable,
+        :z_frost,
         :subsfc_scratch,
     )
     @test Runoff.runoff_var_domain_names(runoff_model) == (
@@ -128,9 +133,11 @@ end
         :surface,
         :surface,
         :subsurface,
+        :surface,
+        :subsurface,
     )
     @test Runoff.runoff_var_types(runoff_model, FT) ==
-          (FT, FT, FT, FT, FT, FT, FT)
+          (FT, FT, FT, FT, FT, FT, FT, FT, FT)
 
     @test runoff_model.f_over == f_over
     @test runoff_model.f_max == f_max
@@ -191,15 +198,15 @@ end
     scratch = ClimaCore.zeros(surface_space)
     ClimaCore.Operators.column_integral_definite!(
         scratch,
-        ClimaLand.heaviside.(Y.soil.ϑ_l .- model.parameters.ν) .*
-        (Y.soil.ϑ_l .- model.parameters.θ_r) ./
-        (model.parameters.ν .- model.parameters.θ_r),
+        ClimaLand.heaviside.(Y.soil.ϑ_l .- model.parameters.ν),
     )
     @test scratch == p.soil.h∇
     @test p.soil.R_ss == Runoff.topmodel_ss_flux.(
         runoff_model.subsurface_source.R_sb,
         runoff_model.f_over,
+        p.soil.h∇,
         model.domain.depth .- p.soil.h∇,
+        model.domain.depth,
     )
     ic = Runoff.soil_infiltration_capacity(model, Y, p)
     @test ic == ClimaCore.Fields.zeros(surface_space) .- FT(1e-6) #Ksat
@@ -212,7 +219,11 @@ end
     )
     @test p.soil.R_s == abs.(precip_field .- p.soil.infiltration)
 
-    @test Runoff.get_saturated_height(runoff_model, Y, p) == p.soil.h∇
+    @test Base.materialize(
+        Runoff.get_soil_fsat(runoff_model, Y, p, model.domain.depth),
+    ) == @. runoff_model.f_max * exp(
+        -runoff_model.f_over / 2 * max(model.domain.depth - p.soil.h∇, 0),
+    )
     @test Runoff.get_subsurface_runoff(runoff_model, Y, p) == p.soil.R_ss
     @test Runoff.get_surface_runoff(runoff_model, Y, p) == p.soil.R_s
     total_runoff = ClimaCore.Fields.zeros(surface_space)
@@ -222,18 +233,16 @@ end
     tmp .= Runoff.get_soil_fsat(runoff_model, Y, p, model.domain.depth)
     @test tmp == @. runoff_model.f_max *
              exp(-runoff_model.f_over / 2 * (model.domain.depth - p.soil.h∇))
-    tmp .= Runoff.get_water_table_depth(runoff_model, Y, p, model.domain.depth)
+    tmp .= Runoff.get_water_table_depth(runoff_model, model, Y, p)
     @test tmp == @. max(model.domain.depth - p.soil.h∇, 0)
 
+    # A repeated update must leave the frost table at the bottom
+    set_initial_cache!(p, Y, FT(0))
+    @test all(parent(p.soil.z_frost) .== -model.domain.depth)
 end
 
 @testset "EnergyHydrology model, TOPMODEL runoff FT =$FT" begin
-    domain = ClimaLand.Domains.SphericalShell(;
-        radius = FT(6300e3),
-        depth = FT(50.0),
-        nelements = (101, 15),
-        dz_tuple = FT.((5.0, 0.05)),
-    )
+    domain = ClimaLand.Domains.global_box_domain(FT)
     toml_dict = LP.create_toml_dict(FT)
     atmos, radiation = ClimaLand.prescribed_forcing_era5(
         DateTime(2008),
@@ -251,74 +260,97 @@ end
     @test :R_ss ∈ propertynames(p.soil)
     @test :R_ess ∈ propertynames(p.soil)
     @test :h∇ ∈ propertynames(p.soil)
+    @test :z_frost ∈ propertynames(p.soil)
+    @test :is_impermeable ∈ propertynames(p.soil)
     @test :infiltration ∈ propertynames(p.soil)
     @test :is_saturated ∈ propertynames(p.soil)
     @test :subsfc_scratch ∈ propertynames(p.soil)
 
     # set initial conditions
-    z = ClimaCore.Fields.coordinate_field(domain.space.subsurface).z
-    Y.soil.ϑ_l .= FT(0.6) .- FT(0.3 / 50) .* (z .+ FT(50))
-    Y.soil.θ_i .= FT(0)
-    T = FT(273.17)
-    ρc_s = ClimaLand.Soil.volumetric_heat_capacity.(
-        Y.soil.ϑ_l,
-        Y.soil.θ_i,
-        model.parameters.ρc_ds,
-        model.parameters.earth_param_set,
+    ic_path = ClimaLand.Artifacts.spunup_ic_path()
+    ClimaLand.Simulations.set_soil_initial_conditions!(
+        Y,
+        domain.space.subsurface,
+        ic_path,
+        model,
     )
-    Y.soil.ρe_int .= ClimaLand.Soil.volumetric_internal_energy.(
-        Y.soil.θ_i,
-        ρc_s,
-        T,
-        model.parameters.earth_param_set,
-    )
+    t0 = ClimaUtilities.TimeManager.ITime(0, Second(1), DateTime(2008))
     set_initial_cache! = make_set_initial_cache(model)
-    set_initial_cache!(p, Y, FT(0))
+    set_initial_cache!(p, Y, t0)
     surface_space = domain.space.surface
     scratch = ClimaCore.zeros(surface_space)
     runoff_model = model.boundary_conditions.top.runoff
+    z = domain.fields.z
     ClimaCore.Operators.column_integral_definite!(
         scratch,
         ClimaLand.heaviside.(Y.soil.ϑ_l .- model.parameters.ν) .*
-        (Y.soil.ϑ_l .- model.parameters.θ_r) ./
-        (model.parameters.ν .- model.parameters.θ_r),
+        ClimaLand.heaviside.(z, p.soil.z_frost),
     )
     @test scratch == p.soil.h∇
-    @test p.soil.R_ss == Runoff.topmodel_ss_flux.(
+    z_sfc = FT(0)
+
+    function is_approx(field1, field2, land_mask; tol = eps(eltype(field2)))
+        Δ = abs.(Array(parent(field1 .- field2))[land_mask])
+        return all(Δ .< tol)
+    end
+    land_mask = Array(parent(domain.space.surface.grid.mask.is_active))[:]
+    R_ss = @. Runoff.topmodel_ss_flux(
         runoff_model.subsurface_source.R_sb,
         runoff_model.f_over,
-        model.domain.depth .- p.soil.h∇,
+        p.soil.h∇,
+        max(z_sfc - (p.soil.z_frost + p.soil.h∇), 0),
+        max(z_sfc - p.soil.z_frost, sqrt(eps(FT))),
     )
+    @test is_approx(p.soil.R_ss, R_ss, land_mask)
     ic = Runoff.soil_infiltration_capacity(model, Y, p)
-    @test p.soil.infiltration == @. Runoff.topmodel_surface_infiltration(
+    inf = @. Runoff.topmodel_surface_infiltration(
         runoff_model.f_max,
         runoff_model.f_over,
-        model.domain.depth - p.soil.h∇,
+        max(z_sfc - (p.soil.z_frost + p.soil.h∇), 0),
         ic,
         p.drivers.P_liq,
     )
-    @test p.soil.R_s == abs.(p.drivers.P_liq .- p.soil.infiltration)
+    @test is_approx(p.soil.infiltration, inf, land_mask)
+    @test is_approx(
+        p.soil.R_s,
+        abs.(p.drivers.P_liq .- p.soil.infiltration),
+        land_mask,
+    )
     scratch2 = ClimaCore.zeros(surface_space)
     ClimaCore.Operators.column_integral_definite!(
         scratch2,
-        ClimaLand.heaviside.(Y.soil.ϑ_l .- model.parameters.ν) .*
-        (Y.soil.ϑ_l .- model.parameters.θ_r) ./
-        (model.parameters.ν .- model.parameters.θ_r) .*
-        ClimaLand.Soil.volumetric_internal_energy_liq.(
+        p.soil.is_saturated .* ClimaLand.Soil.volumetric_internal_energy_liq.(
             p.soil.T,
             model.parameters.earth_param_set,
         ),
     )
-    @test p.soil.R_ess == scratch2 .* (p.soil.R_ss ./ max.(p.soil.h∇, eps(FT)))
-    @test Runoff.get_saturated_height(runoff_model, Y, p) == p.soil.h∇
+    @test is_approx(
+        p.soil.R_ess,
+        scratch2 .* (p.soil.R_ss ./ max.(p.soil.h∇, eps(FT))),
+        land_mask,
+    )
     @test Runoff.get_subsurface_runoff(runoff_model, Y, p) == p.soil.R_ss
     @test Runoff.get_surface_runoff(runoff_model, Y, p) == p.soil.R_s
-    tmp = p.soil.R_s
-    tmp .= Runoff.get_soil_fsat(runoff_model, Y, p, model.domain.depth)
-    @test tmp == @. runoff_model.f_max *
-             exp(-runoff_model.f_over / 2 * (model.domain.depth - p.soil.h∇))
-    tmp .= Runoff.get_water_table_depth(runoff_model, Y, p, model.domain.depth)
-    @test tmp == @. max(model.domain.depth - p.soil.h∇, 0)
+    tmp = Base.materialize(
+        Runoff.get_soil_fsat(runoff_model, Y, p, domain.fields.depth),
+    )
+    z∇ = @. max(-(p.soil.z_frost+p.soil.h∇), 0)
+    fsat = @. runoff_model.f_max * exp(-runoff_model.f_over / 2 * z∇)
+    @test is_approx(tmp, fsat, land_mask)
+    tmp = Base.materialize(
+        Runoff.get_water_table_depth(runoff_model, model, Y, p),
+    )
+    @test is_approx(tmp, z∇, land_mask)
+
+    scratch2 = ClimaCore.zeros(surface_space)
+    ClimaCore.Operators.column_integral_definite!(
+        scratch2,
+        p.soil.is_impermeable,
+    )
+    z_frost_set = Array(parent(scratch2 .> eps(FT)))[land_mask]
+    z_frost = Array(parent(p.soil.z_frost))[land_mask]
+    @test all(z_frost[.~z_frost_set] .+ model.domain.fields.depth .≈ 0)
+    @test all(z_frost[z_frost_set] .> -1 * model.domain.fields.depth)
 end
 
 @testset "Richards model, Site level runoff FT =$FT" begin

@@ -43,7 +43,7 @@ tag = "SoilMoistureStress"
 # TOPMODELRunoff model
 
 ["f_over"]
-value = 3.28
+value = 1.0
 type = "float"
 description = "Units are 1/m"
 tag = "TOPMODELRunoff"
@@ -52,6 +52,12 @@ tag = "TOPMODELRunoff"
 value = 1.484e-7
 type = "float"
 description = "Units are m/s"
+tag = "TOPMODELRunoff"
+
+["impedance_cutoff"]
+value = 0.01
+type = "float"
+description = "Unitless; value of impedance factor for hydraulic conductivity below which the soil is considered impermeable"
 tag = "TOPMODELRunoff"
 
 # Big leaf energy parameters
@@ -1169,6 +1175,7 @@ type = "float"
 description = "Reference leaf-level dark respiration rate (mol CO2 m-2 s-1) for the LAI-independent root and stem maintenance respiration."
 tag = "AutotrophicRespirationParameters"
 
+
 # Demand irrigation
 ["irrigation_demand_scale"]
 value = 1.5
@@ -1181,3 +1188,9 @@ value = 0.01
 type = "float"
 description = "Smallest soil moisture stress factor used to infer the unstressed transpiration of the irrigated crops, which the stress factor divides (unitless)."
 tag = "DemandIrrigation"
+
+[ice_impedance_omega]
+value = 3.0
+type = "float"
+description = "Impedance parameter $\\Omega$ used to adjust soil hydraulic conductivity for ice presence (unitless). Source: Lundin (1990), DOI: 10.1016/0022-1694(90)90264-X."
+tag = "EnergyHydrology"
