@@ -1538,8 +1538,8 @@ function global_box_domain(
     FT;
     apply_mask = true,
     mask_threshold = 0.5,
-    nelements = (180, 360, 15),
-    dz_tuple = (3.0, 0.05),
+    nelements = (360, 720, 20),
+    dz_tuple = (3.0, 0.04),
     depth = 15.0,
     npolynomial = 0,
     context = ClimaComms.context(),
