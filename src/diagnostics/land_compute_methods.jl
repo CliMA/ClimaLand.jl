@@ -860,27 +860,14 @@ function compute_total_runoff!(
         out = zeros(soil.domain.space.surface) # Allocates
         fill!(field_values(out), NaN) # fill with NaNs, even over the ocean
     end
-    runoff = soil.boundary_conditions.top.runoff
-    surface = Runoff.get_surface_runoff(runoff, Y, p)
-    subsurface = Runoff.get_subsurface_runoff(runoff, Y, p)
-    if !isnothing(surface) && !isnothing(subsurface)
-        out .= surface .+ subsurface
-    elseif !isnothing(surface)
-        out .= surface
-    elseif !isnothing(subsurface)
-        out .= subsurface
-    else
-        fill!(out, 0)
-    end
+    out .= Runoff.get_total_runoff(soil.boundary_conditions.top.runoff, Y, p)
     return out
 end
 
 function compute_twsa!(out, Y, p, t, land_model::LandModel)
     soil = get_soil(land_model)
     _ρ_liq = LP.ρ_cloud_liq(soil.parameters.earth_param_set)
-    runoff = soil.boundary_conditions.top.runoff
-    surface = Runoff.get_surface_runoff(runoff, Y, p)
-    subsurface = Runoff.get_subsurface_runoff(runoff, Y, p)
+    runoff = Runoff.get_total_runoff(soil.boundary_conditions.top.runoff, Y, p)
     if isnothing(out)
         out = zeros(soil.domain.space.surface) # Allocates
         fill!(field_values(out), NaN) # fill with NaNs, even over the ocean
@@ -895,8 +882,7 @@ function compute_twsa!(out, Y, p, t, land_model::LandModel)
                 p.canopy.turbulent_fluxes.vapor_flux +
                 p.snow.snow_cover_fraction *
                 p.snow.turbulent_fluxes.vapor_flux +
-                subsurface +
-                surface
+                runoff
             ) * _ρ_liq
         return out
     else
@@ -911,8 +897,7 @@ function compute_twsa!(out, Y, p, t, land_model::LandModel)
                 p.canopy.turbulent_fluxes.vapor_flux +
                 p.snow.snow_cover_fraction *
                 p.snow.turbulent_fluxes.vapor_flux +
-                subsurface +
-                surface
+                runoff
             ) * _ρ_liq
         return nothing
     end

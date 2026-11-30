@@ -83,6 +83,9 @@ end
     @test Runoff.get_saturated_height(bc.top.runoff, Y, p) isa Nothing
     @test Runoff.get_subsurface_runoff(bc.top.runoff, Y, p) isa Nothing
     @test Runoff.get_surface_runoff(bc.top.runoff, Y, p) isa Nothing
+    total_runoff = ClimaCore.Fields.ones(surface_space)
+    total_runoff .= Runoff.get_total_runoff(bc.top.runoff, Y, p)
+    @test total_runoff == ClimaCore.Fields.zeros(surface_space)
     @test Runoff.get_soil_fsat(bc.top.runoff, Y, p, model.domain.depth) isa
           Nothing
 
@@ -206,6 +209,9 @@ end
     @test Runoff.get_saturated_height(runoff_model, Y, p) == p.soil.h∇
     @test Runoff.get_subsurface_runoff(runoff_model, Y, p) == p.soil.R_ss
     @test Runoff.get_surface_runoff(runoff_model, Y, p) == p.soil.R_s
+    total_runoff = ClimaCore.Fields.zeros(surface_space)
+    total_runoff .= Runoff.get_total_runoff(runoff_model, Y, p)
+    @test total_runoff == p.soil.R_s .+ p.soil.R_ss
     tmp = p.soil.R_s
     tmp .= Runoff.get_soil_fsat(runoff_model, Y, p, model.domain.depth)
     @test tmp == @. runoff_model.f_max *
@@ -380,4 +386,7 @@ end
     )
     @test p.soil.R_s == abs.(precip_field .- p.soil.infiltration)
     @test Runoff.get_surface_runoff(runoff_model, Y, p) == p.soil.R_s
+    total_runoff = ClimaCore.Fields.zeros(surface_space)
+    total_runoff .= Runoff.get_total_runoff(runoff_model, Y, p)
+    @test total_runoff == p.soil.R_s
 end

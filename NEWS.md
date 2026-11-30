@@ -2,6 +2,10 @@ ClimaLand.jl Release Notes
 ========================
 main
 ----
+- ![][badge-✨feature] Add `Soil.Runoff.get_total_runoff`, which returns the total (surface
+  plus subsurface) soil runoff as a lazy broadcast. The `tr` and `twsa` diagnostics and the
+  `LandModel` water budget (`conservation = true`) use it, so `twsa` also works with
+  `SurfaceRunoff` and `NoRunoff`, and `conservation = true` also works with `NoRunoff`.
 - ![][badge-🐛bugfix] The soil O₂ initial condition used the effective porosity of CO₂,
   which dissolves about 30 times more in water than O₂. In layers full of water or ice, the
   soil O₂ volumetric fraction `so2` started far above the atmospheric 0.21 (about 3 at 2 m
