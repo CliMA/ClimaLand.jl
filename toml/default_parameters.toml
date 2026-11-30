@@ -25,7 +25,7 @@ tag = "SoilMoistureStress"
 # TOPMODELRunoff model
 
 ["f_over"]
-value = 3.28
+value = 1.28
 type = "float"
 description = "Units are 1/m"
 tag = "TOPMODELRunoff"
