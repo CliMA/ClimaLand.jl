@@ -175,9 +175,8 @@ shows the simulation alone next to the published global constraint given in its
 `water_table.jl` compares the depth to the water table of TOPMODEL runoff, the
 diagnostic `wtd`, with the estimate of Fan et al. (2017), "Hydrologic regulation
 of plant rooting depth", PNAS 114 (40), 10572-10577. The observations are that
-estimate aggregated to the simulation grid: in each cell, the mean of the depth
-at 30 arc-seconds capped at 15 m, the depth of the soil column, which is what the
-grid-mean water table of TOPMODEL stands for. Its columns are
+estimate aggregated to the simulation grid by taking the mean of the
+30 arc-second data. Its columns are
 
 - `SIM`, the simulated depth averaged over time,
 - `ANN`, its bias against the estimate,
@@ -188,5 +187,6 @@ The observations come from the `fan2017_water_table_depth_1degree` artifact,
 whose file holds `wtd_mean15(lon, lat)` in m on a 1° grid; see
 [ClimaArtifacts](https://github.com/CliMA/ClimaArtifacts/tree/main/fan2017_water_table_depth)
 for how it is made. The leaderboard runs when the simulation outputs `wtd`, which
-it does by default with TOPMODEL runoff. Frozen ground holds little liquid water,
-so over permafrost `wtd` is close to the depth of the column.
+it does by default with TOPMODEL runoff. Currently only liquid water is used
+to compute water table depth: since frozen ground holds little liquid water,
+the permafrost `wtd` is close to the depth of the column.

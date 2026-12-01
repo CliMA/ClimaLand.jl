@@ -15,9 +15,8 @@ const _WATER_TABLE_BINS = [(0, 1), (1, 2), (2, 3), (3, 5), (5, 10), (10, Inf)]
 
 Plot the simulated water table depth (`wtd`) against the estimate of Fan et al.
 (2017), "Hydrologic regulation of plant rooting depth", PNAS 114 (40),
-10572-10577, aggregated to the simulation grid: in each cell, the mean of the
-depth at 30 arc-seconds capped at 15 m, the depth of the soil column. That mean is
-what the grid-mean water table of TOPMODEL stands for.
+10572-10577. Since the simulation is capped at a specific depth, we also cap the data
+to that depth.
 
 Columns are
 
@@ -44,7 +43,7 @@ function compute_water_table_leaderboard(
     sim_series = _load_partition_sim_var(sim_dir, "wtd", spin_up_months)
     year_range = _year_range(sim_series)
     sim = ClimaAnalysis.average_time(sim_series)
-    obs = ClimaAnalysis.OutputVar(obs_path, "wtd_mean15")
+    obs = ClimaAnalysis.OutputVar(obs_path, "wtd_mean")
     obs.attributes["short_name"] = "wtd"
     obs.attributes["long_name"] = "Water table depth (Fan et al. 2017)"
     obs = ClimaAnalysis.resampled_as(obs, sim; nan_threshold = 0.5)
