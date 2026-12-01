@@ -19,25 +19,20 @@ jobs:
       - uses: julia-actions/setup-julia@v3
         with:
           version: '1.13'
-      - name: Cache Julia depot
-        uses: actions/cache@v6
+      - id: depot
+        uses: CliMA/ClimaAtmos.jl/.github/actions/julia-depot-restore@e2f46334529328d760d76eee5dcc6ef40a959084
         with:
-          # Cache Julia's depot
-          path: |
-            ~/.julia/packages
-            ~/.julia/compiled
-            ~/.julia/artifacts
-            ~/.julia/scratchspaces
-            ~/.julia/registries
-            ~/.julia/logs
-          # The cache key includes the OS, Julia version, and the project's dependencies
-          key: ubuntu-latest-julia-1.13-${{ hashFiles('**/Project.toml', '**/Manifest.toml') }}
-          # Fallback to a depot of the same Julia version only; the compiled
-          # caches of another version do not apply
-          restore-keys: |
-            ubuntu-latest-julia-1.13-
+          prefix: docs-julia1.13-${{ runner.os }}
+          hash: ${{ hashFiles('Project.toml', 'docs/Project.toml', 'docs/Manifest.toml') }}
+          artifacts: false
+      # The cached registry can predate the versions in docs/Manifest.toml
       - name: Install dependencies
-        run: julia --project=docs/ -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate(); Pkg.precompile()'
+        run: julia --project=docs/ -e 'using Pkg; Pkg.Registry.update(); Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate(); Pkg.precompile()'
+      - uses: CliMA/ClimaAtmos.jl/.github/actions/julia-depot-save@e2f46334529328d760d76eee5dcc6ef40a959084
+        with:
+          key: ${{ steps.depot.outputs.key }}
+          cache-hit: ${{ steps.depot.outputs.cache-hit }}
+          artifacts: false
       - name: Build and deploy
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # For authentication with GitHub Actions token

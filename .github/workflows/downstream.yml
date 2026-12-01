@@ -6,7 +6,7 @@ on:
     tags: '*'
   pull_request:
 
-# Needed to allow julia-actions/cache to delete old caches that it has created
+# Needed by julia-depot-save to delete superseded caches
 permissions:
   actions: write
   contents: read
@@ -27,31 +27,20 @@ jobs:
           - '1.13'
     steps:
       - uses: actions/checkout@v7
-      - uses: julia-actions/setup-julia@v3
-        with:
-          version: ${{ matrix.version }}
-      - name: Cache Julia depot
-        uses: actions/cache@v6
-        with:
-          # Cache Julia's depot
-          path: |
-            ~/.julia/packages
-            ~/.julia/compiled
-            ~/.julia/artifacts
-            ~/.julia/scratchspaces
-            ~/.julia/registries
-            ~/.julia/logs
-          # The cache key includes the OS, Julia version, and the project's dependencies
-          key: ubuntu-latest-julia-${{ matrix.version }}-${{ hashFiles('**/Project.toml', '**/Manifest.toml') }}
-          # Fallback to a depot of the same Julia version only; the compiled
-          # caches of another version do not apply
-          restore-keys: |
-            ubuntu-latest-julia-${{ matrix.version }}-
-      - uses: julia-actions/julia-buildpkg@v1
       - uses: actions/checkout@v7
         with:
           repository: 'CliMA/ClimaCoupler.jl'
           path: ClimaCoupler.jl
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.version }}
+      - id: depot
+        uses: CliMA/ClimaAtmos.jl/.github/actions/julia-depot-restore@e2f46334529328d760d76eee5dcc6ef40a959084
+        with:
+          prefix: downstream-julia${{ matrix.version }}-${{ runner.os }}
+          hash: ${{ hashFiles('Project.toml', 'ClimaCoupler.jl/experiments/AMIP/*.toml') }}
+          artifacts: false
+      - uses: julia-actions/julia-buildpkg@v1
 
       # Color output stays off: on Julia 1.12, precompiling the standard
       # libraries at -O0 into an empty depot can overflow the stack while
@@ -60,3 +49,9 @@ jobs:
           julia -O0 --project=ClimaCoupler.jl/experiments/AMIP/ -e 'using Pkg; Pkg.instantiate()'
           julia -O0 --project=ClimaCoupler.jl/experiments/AMIP/ -e 'using Pkg; Pkg.develop(; path = ".")'
           julia -O0 --project=ClimaCoupler.jl/experiments/AMIP/ ClimaCoupler.jl/experiments/test/runtests.jl
+      - uses: CliMA/ClimaAtmos.jl/.github/actions/julia-depot-save@e2f46334529328d760d76eee5dcc6ef40a959084
+        if: ${{ !cancelled() }}
+        with:
+          key: ${{ steps.depot.outputs.key }}
+          cache-hit: ${{ steps.depot.outputs.cache-hit }}
+          artifacts: false
