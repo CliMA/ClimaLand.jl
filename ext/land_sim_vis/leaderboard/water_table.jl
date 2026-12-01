@@ -160,6 +160,7 @@ end
 function cap_depth(var, cap_val)
     data = var.data
     data[data .> cap_val] .= cap_val
+    return var
 end
 
 """
