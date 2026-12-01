@@ -2,6 +2,14 @@ ClimaLand.jl Release Notes
 ========================
 main
 ----
+- ![][badge-✨feature] Diagnostic `wtd`, the depth to the water table,
+  and a water table leaderboard against
+  Fan et al. (2017), from the new artifact `fan2017_water_table_depth_1degree`.
+  PR [#1961](https://github.com/CliMA/ClimaLand.jl/pull/1961)
+- ![][badge-🐛bugfix] TOPMODEL: points outside the TOPMODEL data's own land mask,
+  or where the data give `fmax = 0`, get 0.39, the mean `fmax` of the data, instead
+  of 0. With `fmax = 0` a saturated column has no saturation-excess runoff.
+  PR [#1961](https://github.com/CliMA/ClimaLand.jl/pull/1961)
 - ![][badge-🐛bugfix] The soil O₂ initial condition used the effective porosity of CO₂,
   which dissolves about 30 times more in water than O₂. In layers full of water or ice, the
   soil O₂ volumetric fraction `so2` started far above the atmospheric 0.21 (about 3 at 2 m
