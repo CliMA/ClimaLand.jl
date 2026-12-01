@@ -11,12 +11,12 @@ const _WATER_TABLE_BINS = [(0, 1), (1, 2), (2, 3), (3, 5), (5, 10), (10, Inf)]
         diagnostics_folder_path;
         spin_up_months = 12,
         obs_path = ClimaLand.Artifacts.fan2017_water_table_depth_path(),
+        cap_val = 12,
     )
 
 Plot the simulated water table depth (`wtd`) against the estimate of Fan et al.
 (2017), "Hydrologic regulation of plant rooting depth", PNAS 114 (40),
-10572-10577. Since the simulation is capped at a specific depth, we also cap the data
-to that depth.
+10572-10577. Since the simulation is capped at a specific depth, we also cap the data to `cap_val`, in m.
 
 Columns are
 
@@ -25,7 +25,7 @@ Columns are
 - `LAT`, zonal means of both,
 - `DIST`, the land area by depth.
 
-`obs_path` is a NetCDF file holding `wtd_mean15(lon, lat)` in m, by default the
+`obs_path` is a NetCDF file holding `wtd_mean(lon, lat)` in m, by default the
 1-degree aggregate of the estimate in the `fan2017_water_table_depth_1degree`
 artifact. The leaderboard is skipped when the simulation has no `wtd`.
 """
@@ -34,6 +34,7 @@ function compute_water_table_leaderboard(
     diagnostics_folder_path;
     spin_up_months = 12,
     obs_path = ClimaLand.Artifacts.fan2017_water_table_depth_path(),
+    cap_val = 12,
 )
     sim_dir = ClimaAnalysis.SimDir(diagnostics_folder_path)
     if !("wtd" in ClimaAnalysis.available_vars(sim_dir))
@@ -49,6 +50,7 @@ function compute_water_table_leaderboard(
     obs = ClimaAnalysis.resampled_as(obs, sim; nan_threshold = 0.5)
     mask_fn = _intersect_mask(sim, obs)
     sim, obs = mask_fn(sim), mask_fn(obs)
+    sim, obs = cap_depth(sim, cap_val), cap_depth(obs, cap_val)
 
     groups = ["SIM", "ANN", "LAT", "DIST"]
     fig = CairoMakie.Figure(; size = (600 * length(groups), 500))
@@ -153,6 +155,11 @@ function compute_water_table_leaderboard(
         fig,
     )
     return nothing
+end
+
+function cap_depth(var, cap_val)
+    data = var.data
+    data[data .> cap_val] .= cap_val
 end
 
 """
