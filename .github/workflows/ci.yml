@@ -57,6 +57,9 @@ jobs:
       - uses: julia-actions/julia-runtest@v1
         env:
           CLIMALAND_TEST_GROUP: ${{ matrix.test_group }}
+          # Limit the tests to two workers so they do not run out of memory.
+          # macOS already uses a single worker.
+          PTR_NUM_JOBS: ${{ runner.os != 'macOS' && '2' || '' }}
       - uses: julia-actions/julia-processcoverage@v1
         with:
           file: lcov.info

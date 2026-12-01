@@ -45,6 +45,8 @@ jobs:
       - uses: julia-actions/julia-runtest@v1
         env:
           CLIMALAND_TEST_GROUP: ${{ matrix.test_group }}
+          # Limit the tests to two workers so they do not run out of memory
+          PTR_NUM_JOBS: '2'
       - uses: CliMA/ClimaAtmos.jl/.github/actions/julia-depot-save@e2f46334529328d760d76eee5dcc6ef40a959084
         if: ${{ !cancelled() }}
         with:
