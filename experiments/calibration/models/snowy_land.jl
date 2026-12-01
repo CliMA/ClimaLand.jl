@@ -91,7 +91,6 @@ function ClimaCalibrate.forward_model(
         FT;
         context,
         nelements,
-        mask_threshold = FT(0.99),
     )
 
     calibrate_params_path =

@@ -1497,9 +1497,9 @@ end
     global_box_domain(
         FT;
         apply_mask = true,
-        mask_threshold = 0.5,
-        nelements = (180, 360, 15),
-        dz_tuple = (3.0, 0.05),
+        mask_threshold = 0.99,
+        nelements = (360, 720, 20),
+        dz_tuple = (3.0, 0.04),
         depth = 15.0,
         npolynomial = 0,
         context = ClimaComms.context(),
@@ -1515,8 +1515,8 @@ end
 
 Helper function to create a `HybridBox` domain corresponding to the entire globe,
 i.e. a regular latitude/longitude grid  with `nelements[1:2]` horizontal elements (lat, long).
-The box has a depth of 50m, vertical layering ranging from 0.05m in depth at the surface to
-10m at the bottom of the domain, with npolynomial = 0, GL quadrature, 
+The box has a depth of 15m, vertical layering ranging from 0.04m in depth at the surface to
+3m at the bottom of the domain, with npolynomial = 0, GL quadrature, 
 and `nelements[3]` vertical elements.
 
 `npolynomial` determines the order of polynomial base to use for the spatial
@@ -1537,7 +1537,7 @@ rather than increasing the polynomial order.
 function global_box_domain(
     FT;
     apply_mask = true,
-    mask_threshold = 0.5,
+    mask_threshold = 0.99,
     nelements = (360, 720, 20),
     dz_tuple = (3.0, 0.04),
     depth = 15.0,
@@ -1556,7 +1556,7 @@ function global_box_domain(
     zlim = (-FT(depth), FT(0.0))
     xlim = FT.((π * radius_earth, π * radius_earth))
     ylim = FT.((π / 2 * radius_earth, π / 2 * radius_earth))
-    longlat = FT.((-0.5, -0.5))
+    longlat = FT.((0, 0))
     dz_tuple = FT.(dz_tuple)
     device = ClimaComms.device(context)
     domain = HybridBox(;

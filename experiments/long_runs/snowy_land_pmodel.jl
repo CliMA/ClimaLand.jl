@@ -148,7 +148,7 @@ stop_date =
 spin_up_months = PROGNOSTIC_LAI ? 24 : 12
 Δt = 900.0
 domain =
-    ClimaLand.Domains.global_box_domain(FT; context, mask_threshold = FT(0.99))
+    ClimaLand.Domains.global_box_domain(FT; context)
 
 if UNCALIBRATED
     override_params_path = "toml/uncalibrated_parameters.toml"
