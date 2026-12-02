@@ -119,6 +119,18 @@ function grace_twsa_data(; context = nothing)
 end
 
 """
+    mauna_loa_co2_path(; context = nothing)
+
+Return the path to the text file of monthly mean atmospheric CO2 at Mauna Loa (ppm), from
+March 1958 to September 2024: Lan, X., Tans, P. and Thoning, K.W., NOAA/GML
+(gml.noaa.gov/ccgg/trends/), and Keeling, R., Scripps Institution of Oceanography
+(scrippsco2.ucsd.edu/).
+"""
+function mauna_loa_co2_path(; context = nothing)
+    return joinpath(@clima_artifact("co2_dataset", context), "co2_mm_mlo.txt")
+end
+
+"""
     find_era5_year_paths(start_date, stop_date; context = nothing)
 
 Find the appropriate files of ERA5 forcing data to run a simuation starting on
