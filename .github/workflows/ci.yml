@@ -55,15 +55,20 @@ jobs:
           artifacts: false
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
+        with:
+          # Coverage only from the latest Julia on Ubuntu
+          coverage: ${{ matrix.version != '1.10' && runner.os == 'Linux' }}
         env:
           CLIMALAND_TEST_GROUP: ${{ matrix.test_group }}
           # Limit the tests to two workers so they do not run out of memory.
           # macOS already uses a single worker.
           PTR_NUM_JOBS: ${{ runner.os != 'macOS' && '2' || '' }}
       - uses: julia-actions/julia-processcoverage@v1
+        if: matrix.version != '1.10' && runner.os == 'Linux'
         with:
           file: lcov.info
       - uses: codecov/codecov-action@v7
+        if: matrix.version != '1.10' && runner.os == 'Linux'
         with:
           file: lcov.info
           token: ${{secrets.CODECOV_TOKEN}}

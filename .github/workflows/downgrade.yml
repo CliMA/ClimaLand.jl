@@ -43,6 +43,8 @@ jobs:
           mode: 'forcedeps'
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
+        with:
+          coverage: false
         env:
           CLIMALAND_TEST_GROUP: ${{ matrix.test_group }}
           # Limit the tests to two workers so they do not run out of memory
