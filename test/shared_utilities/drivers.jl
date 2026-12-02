@@ -5,6 +5,7 @@ using ClimaCore
 using Test
 using StaticArrays
 using ClimaUtilities.TimeVaryingInputs: TimeVaryingInput
+import ClimaUtilities.TimeManager: ITime
 using ClimaLand
 import Thermodynamics
 import ClimaParams as CP
@@ -569,4 +570,57 @@ end
           (1 * 1 + 1 * 3) / 2
     s0 = (; T = FT(7), q = FT(0), u = FT(0), g_h = FT(0))
     @test ClimaLand.screen_level_mean(Val(:T), (FT(1), s0), (FT(1), s0)) == 7
+end
+
+@testset "Mauna Loa CO2" begin
+    start_date = DateTime(2000, 3, 1)
+    seconds_since_start(date) = Dates.value(date - start_date) / 1000
+    for FT in (Float32, Float64)
+        c_co2 = ClimaLand.prescribed_co2_mauna_loa(start_date, FT)
+        dest = [zero(FT)]
+        # De-seasonalized monthly means are placed on the 15th
+        evaluate!(dest, c_co2, seconds_since_start(DateTime(2000, 3, 15)))
+        @test dest[1] ≈ FT(369.24e-6)
+        evaluate!(dest, c_co2, seconds_since_start(DateTime(2000, 3, 30, 12)))
+        @test dest[1] ≈ FT((369.24e-6 + 369.44e-6) / 2)
+        # Outside the record, the first or last monthly mean
+        evaluate!(dest, c_co2, seconds_since_start(DateTime(1950, 1, 1)))
+        @test dest[1] ≈ FT(314.44e-6)
+        evaluate!(dest, c_co2, seconds_since_start(DateTime(2025, 6, 1)))
+        @test dest[1] ≈ FT(425.46e-6)
+
+        # Simulations evaluate drivers at an ITime into a surface Field
+        domain = ClimaLand.Domains.Plane(;
+            xlim = FT.((1.0, 2.0)),
+            ylim = FT.((1.0, 2.0)),
+            nelements = (1, 1),
+            periodic = (true, true),
+        )
+        field = ClimaCore.Fields.zeros(domain.space.surface)
+        t = ITime(
+            Dates.value(Second(DateTime(2019, 3, 15) - start_date));
+            epoch = start_date,
+        )
+        evaluate!(field, c_co2, t)
+        @test all(parent(field) .≈ FT(410.71e-6))
+
+        # Default CO2 of the ERA5 forcing
+        column = ClimaLand.Domains.Column(;
+            zlim = FT.((-1.0, 0.0)),
+            nelements = 2,
+            longlat = FT.((-118.1, 34.1)),
+        )
+        era5_start_date = DateTime(2008, 3, 15)
+        (; atmos) = ClimaLand.prescribed_forcing_era5(
+            era5_start_date,
+            DateTime(2008, 4, 1),
+            column.space.surface,
+            LP.create_toml_dict(FT),
+            FT;
+            use_lowres_forcing = true,
+        )
+        surface_field = ClimaCore.Fields.zeros(column.space.surface)
+        evaluate!(surface_field, atmos.c_co2, 0.0)
+        @test all(parent(surface_field) .≈ FT(384.72e-6))
+    end
 end

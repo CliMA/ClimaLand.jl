@@ -139,6 +139,8 @@ end
     )
     @test reference.atmos isa ClimaLand.PrescribedAtmosphere
     @test reference.radiation isa ClimaLand.PrescribedRadiativeFluxes
+    @test parent(evaluate(reference.atmos.c_co2)) ==
+          parent(evaluate(ClimaLand.prescribed_co2_mauna_loa(start_date, FT)))
 
     T_ref = evaluate(reference.atmos.T)
     T_warm = evaluate(warmer.atmos.T)

@@ -2,7 +2,8 @@ import ClimaUtilities.TimeVaryingInputs:
     TimeVaryingInput,
     AbstractTimeVaryingInput,
     LinearInterpolation,
-    PeriodicCalendar
+    PeriodicCalendar,
+    Flat
 import Interpolations: Constant
 import ClimaUtilities.Regridders: InterpolationsRegridder
 import ClimaUtilities.FileReaders: NCFileReader, read
@@ -32,6 +33,7 @@ export AbstractAtmosphericDrivers,
     turbulent_fluxes_at_a_point,
     make_update_drivers,
     prescribed_forcing_era5,
+    prescribed_co2_mauna_loa,
     prescribed_perturbed_temperature_era5,
     prescribed_perturbed_rh_era5,
     prescribed_analytic_forcing,
@@ -1808,6 +1810,44 @@ function make_update_drivers(r::PrescribedRadiativeFluxes{FT}) where {FT}
 end
 
 """
+    prescribed_co2_mauna_loa(
+        start_date,
+        FT;
+        time_interpolation_method = LinearInterpolation(Flat()),
+        context = nothing,
+    )
+
+Return a `TimeVaryingInput` of the atmospheric CO2 mole fraction (mol/mol), uniform in
+space, from the de-seasonalized monthly means measured at Mauna Loa from March 1958 to
+September 2024 (see `ClimaLand.Artifacts.mauna_loa_co2_path`). This is the default
+`c_co2` of `prescribed_forcing_era5`, `prescribed_forcing_crujra` and the perturbed ERA5
+forcings; it can also be passed as `c_co2` to `PrescribedAtmosphere`.
+
+The seasonal cycle at Mauna Loa is driven by Northern Hemisphere vegetation and does not
+apply everywhere, so it is removed. Each monthly mean is placed on the 15th of its month
+and, by default, interpolated linearly in time, with the first or last monthly mean used
+before March 1958 or after September 2024.
+
+`start_date` must be the start date of the simulation, since the simulation time is in
+seconds since that date.
+"""
+function prescribed_co2_mauna_loa(
+    start_date,
+    FT;
+    time_interpolation_method = LinearInterpolation(Flat()),
+    context = nothing,
+)
+    path = ClimaLand.Artifacts.mauna_loa_co2_path(; context)
+    # Columns: year, month, decimal date, monthly mean, de-seasonalized, ... (ppm)
+    rows = [split(line) for line in eachline(path) if !startswith(line, '#')]
+    mid_months =
+        [DateTime(parse(Int, r[1]), parse(Int, r[2]), 15) for r in rows]
+    times = Dates.value.(mid_months .- start_date) ./ 1000 # ms to s
+    c_co2 = [parse(FT, r[5]) * FT(1e-6) for r in rows]
+    return TimeVaryingInput(times, c_co2; method = time_interpolation_method)
+end
+
+"""
     prescribed_forcing_era5(start_date,
                             stop_date,
                             surface_space,
@@ -1817,10 +1857,10 @@ end
                             gustiness = SurfaceFluxes.FlooredDeardorffGustinessSpec(FT(1)),
                             reference = SurfaceFluxes.ReferenceAboveApparentSink(),
                             max_wind_speed = nothing,
-                            c_co2 = TimeVaryingInput((t) -> 4.2e-4),
+                            context = nothing,
+                            c_co2 = prescribed_co2_mauna_loa(start_date, FT; context),
                             time_interpolation_method = LinearInterpolation(PeriodicCalendar()),
                             regridder_type = :InterpolationsRegridder,
-                            context = nothing,
                             )
 
 A helper function which constructs the `PrescribedAtmosphere` and
@@ -1851,6 +1891,10 @@ https://clima.github.io/ClimaUtilities.jl/dev/inputs/#Extrapolation-boundary-con
 
 The ClimaLand default is to use nearest neighbor spatial interpolation for low resolution forcing,
 and linear spatial interpolation for high resolution forcing.
+
+The atmospheric CO2 defaults to the de-seasonalized monthly means measured at Mauna Loa on the
+simulated dates (`prescribed_co2_mauna_loa`). For a constant 420 ppm, pass
+`c_co2 = TimeVaryingInput((t) -> 4.2e-4)`.
 
 !!! warning "Clipped values"
     High wind speed anomalies (10-100x increase and decrease over a period of a
@@ -1884,10 +1928,10 @@ function prescribed_forcing_era5(
     gustiness = SurfaceFluxes.FlooredDeardorffGustinessSpec(FT(1)),
     reference = SurfaceFluxes.ReferenceAboveApparentSink(),
     max_wind_speed = nothing,
-    c_co2 = TimeVaryingInput((t) -> 4.2e-4),
+    context = nothing,
+    c_co2 = prescribed_co2_mauna_loa(start_date, FT; context),
     time_interpolation_method = LinearInterpolation(PeriodicCalendar()),
     regridder_type = :InterpolationsRegridder,
-    context = nothing,
 )
     # Determine the ERA5 dataset and interpolation method based on the simulation years and resolution
     if use_lowres_forcing
@@ -2211,10 +2255,10 @@ end
                               FT;
                               gustiness = SurfaceFluxes.FlooredDeardorffGustinessSpec(FT(1)),
                               reference = SurfaceFluxes.ReferenceAboveApparentSink(),
-                              c_co2 = TimeVaryingInput((t) -> 4.2e-4),
+                              context = nothing,
+                              c_co2 = prescribed_co2_mauna_loa(start_date, FT; context),
                               time_interpolation_method = LinearInterpolation(),
                               regridder_type = :InterpolationsRegridder,
-                              context = nothing,
                              )
 
 Construct `PrescribedAtmosphere` and `PrescribedRadiativeFluxes` drivers from
@@ -2222,6 +2266,9 @@ the CRU-JRA reanalysis NetCDF data.
 
 Time handling
 - Defaults to `LinearInterpolation()` in time (no periodic extrapolation).
+- Atmospheric CO2 defaults to the Mauna Loa record on the simulated dates
+    (`prescribed_co2_mauna_loa`), which starts in March 1958; earlier dates get
+    its first value.
 
 How it differs from `prescribed_forcing_era5`
 - CRU-JRA provides scalar 10 m wind speed (`"wind"`), so no u/v combination is
@@ -2244,10 +2291,10 @@ function prescribed_forcing_crujra(
     FT;
     gustiness = SurfaceFluxes.FlooredDeardorffGustinessSpec(FT(1)),
     reference = SurfaceFluxes.ReferenceAboveApparentSink(),
-    c_co2 = TimeVaryingInput((t) -> 4.2e-4),
+    context = nothing,
+    c_co2 = prescribed_co2_mauna_loa(start_date, FT; context),
     time_interpolation_method = LinearInterpolation(),
     regridder_type = :InterpolationsRegridder,
-    context = nothing,
 )
 
     crujra_ncdata_path = ClimaLand.Artifacts.find_crujra_year_paths(
