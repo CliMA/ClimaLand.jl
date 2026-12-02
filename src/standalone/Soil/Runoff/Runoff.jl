@@ -266,7 +266,7 @@ function update_infiltration_water_flux!(
     @. p.soil.infiltration = topmodel_surface_infiltration(
         runoff.f_max,
         runoff.f_over,
-        z_sfc - (z_frost + p.soil.h∇),
+        max(z_sfc - (z_frost + p.soil.h∇), 0),
         ic,
         input,
     )
@@ -276,7 +276,7 @@ function update_infiltration_water_flux!(
         runoff.subsurface_source.R_sb,
         runoff.f_over,
         p.soil.h∇,
-        z_sfc - (z_frost + p.soil.h∇),
+        max(z_sfc - (z_frost + p.soil.h∇), 0),
         max(z_sfc - z_frost, sqrt(eps(FT)))
     )
     update_subsurface_energy_runoff!(p, model)
@@ -473,7 +473,7 @@ A helper function which returns the surface saturated fraction
 get_soil_fsat(runoff_model::AbstractRunoffModel, Y, p, depth) = nothing
 function get_soil_fsat(runoff_model::TOPMODELRunoff, Y, p, depth)
     z_frost = p.soil.z_frost
-    z∇ = @. lazy(-(z_frost+p.soil.h∇))
+    z∇ = @. lazy(max(-(z_frost+p.soil.h∇), 0))
     @. lazy(
         runoff_model.f_max * max((1-(z∇*runoff_model.f_over/2)^(1/2)), 0)
     )
