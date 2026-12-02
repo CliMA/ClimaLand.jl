@@ -98,7 +98,7 @@ diagnostics = ClimaLand.default_diagnostics(
         "ssr",
         "precip",
         "et",
-        "lai", "wtd", "sfsat", "swc", "si", "tsoil", "swe", "snowc", "iwc", "zfr", "infc"
+        "lai", "wtd", "sfsat", "swc", "si", "tsoil", "swe", "snowc", "iwc", "zfr",
     ],
 );
 set_ic! =
