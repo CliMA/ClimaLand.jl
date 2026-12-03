@@ -308,3 +308,17 @@ git-tree-sha1 = "b1a485375efc776e0f9a3cd2f9f414ea286a1776"
     [[xusaatchi_woody_carbon.download]]
     sha256 = "1bf1d1d71328f9f8caab997453ce32802520bc6d360d46c5c0c2306364f15a2b"
     url = "https://caltech.box.com/shared/static/wlst659b9v907i8vws15h4jzqhzei2z3.gz"
+
+[fan2017_water_table_depth_1degree]
+git-tree-sha1 = "ce255529d9fc4a3ec50d810c8c43351c4792e2c4"
+
+    [[fan2017_water_table_depth_1degree.download]]
+    sha256 = "688121cb0db64e25afb1d3baa40215c46fc0d4122340fd5a8f334ea5276bde72"
+    url = "https://caltech.box.com/shared/static/k92qews2s9nvp5p6vvd643o345mryib4.gz"
+
+[co2_dataset]
+git-tree-sha1 = "9c3bd05b68e820fceb43d130ce6b4e86ce788e4e"
+
+    [[co2_dataset.download]]
+    sha256 = "46923ec3e1f9028a11899c47e6b13d675d84daa9db2f37351a19ec9187f87865"
+    url = "https://caltech.box.com/shared/static/fuwajscgyblccy8y9aq01d0pgy91gwut.gz"

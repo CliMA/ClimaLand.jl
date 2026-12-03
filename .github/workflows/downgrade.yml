@@ -6,7 +6,7 @@ on:
       - main
     tags: '*'
 
-# Needed to allow julia-actions/cache to delete old caches that it has created
+# Needed by julia-depot-save to delete superseded caches
 permissions:
   actions: write
   contents: read
@@ -28,23 +28,14 @@ jobs:
       - uses: julia-actions/setup-julia@v3
         with:
           version: ${{ matrix.version }}
-      - name: Cache Julia depot
-        uses: actions/cache@v6
+      - id: depot
+        uses: CliMA/ClimaAtmos.jl/.github/actions/julia-depot-restore@e2f46334529328d760d76eee5dcc6ef40a959084
         with:
-          # Cache Julia's depot
-          path: |
-            ~/.julia/packages
-            ~/.julia/compiled
-            ~/.julia/artifacts
-            ~/.julia/scratchspaces
-            ~/.julia/registries
-            ~/.julia/logs
-          # The cache key includes the OS, Julia version, and the project's dependencies
-          key: ubuntu-latest-julia-${{ matrix.version }}-${{ hashFiles('**/Project.toml', '**/Manifest.toml') }}
-          # Fallback to a depot of the same Julia version only; the compiled
-          # caches of another version do not apply
-          restore-keys: |
-            ubuntu-latest-julia-${{ matrix.version }}-
+          prefix: downgrade-julia${{ matrix.version }}-${{ runner.os }}
+          hash: ${{ hashFiles('Project.toml', 'test/Project.toml') }}
+          artifacts: false
+      # The cached registry can predate the newest compat bounds of Project.toml
+      - run: julia --color=yes -e 'using Pkg; Pkg.Registry.update()'
       - uses: julia-actions/julia-downgrade-compat@v2
         with:
           skip: Adapt, CalibrateEmulateSample, Dates, Downloads, LazyArtifacts, LinearAlgebra, Test, Statistics, Printf, InteractiveUtils
@@ -54,3 +45,11 @@ jobs:
       - uses: julia-actions/julia-runtest@v1
         env:
           CLIMALAND_TEST_GROUP: ${{ matrix.test_group }}
+          # Limit the tests to two workers so they do not run out of memory
+          PTR_NUM_JOBS: '2'
+      - uses: CliMA/ClimaAtmos.jl/.github/actions/julia-depot-save@e2f46334529328d760d76eee5dcc6ef40a959084
+        if: ${{ !cancelled() }}
+        with:
+          key: ${{ steps.depot.outputs.key }}
+          cache-hit: ${{ steps.depot.outputs.cache-hit }}
+          artifacts: false

@@ -7,6 +7,22 @@ main
   `LandModel` water budget (`conservation = true`) use it, so `twsa` also works with
   `SurfaceRunoff` and `NoRunoff`, and `conservation = true` also works with `NoRunoff`.
   PR [#1991](https://github.com/CliMA/ClimaLand.jl/pull/1991)
+- ![][badge-✨feature] Diagnostic `wtd`, the depth to the water table,
+  and a water table leaderboard against
+  Fan et al. (2017), from the new artifact `fan2017_water_table_depth_1degree`.
+  PR [#1961](https://github.com/CliMA/ClimaLand.jl/pull/1961)
+- ![][badge-🐛bugfix] TOPMODEL: points outside the TOPMODEL data's own land mask,
+  or where the data give `fmax = 0`, get 0.39, the mean `fmax` of the data, instead
+  of 0. With `fmax = 0` a saturated column has no saturation-excess runoff.
+  PR [#1961](https://github.com/CliMA/ClimaLand.jl/pull/1961)
+- ![][badge-✨feature] Add `prescribed_co2_mauna_loa`, a time-varying, spatially uniform
+  atmospheric CO2 from the de-seasonalized monthly means measured at Mauna Loa (1958-2024).
+  It replaces the constant 420 ppm as the default `c_co2` of `prescribed_forcing_era5`,
+  `prescribed_forcing_crujra`, `prescribed_perturbed_temperature_era5` and
+  `prescribed_perturbed_rh_era5`, so every run forced by them (long runs, calibration,
+  benchmarks, tutorials) now sees the CO2 of its dates. Pass
+  `c_co2 = TimeVaryingInput((t) -> 4.2e-4)` to keep 420 ppm.
+  PR [#1990](https://github.com/CliMA/ClimaLand.jl/pull/1990)
 - ![][badge-🐛bugfix] The soil O₂ initial condition used the effective porosity of CO₂,
   which dissolves about 30 times more in water than O₂. In layers full of water or ice, the
   soil O₂ volumetric fraction `so2` started far above the atmospheric 0.21 (about 3 at 2 m

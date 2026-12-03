@@ -9,6 +9,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Needed by julia-depot-save to delete superseded caches
+permissions:
+  actions: write
+  contents: read
+
 jobs:
   test:
     name: ci ${{ matrix.version }} - ${{ matrix.os }} - ${{ matrix.test_group }}
@@ -38,27 +43,23 @@ jobs:
       - uses: julia-actions/setup-julia@v3
         with:
           version: ${{ matrix.version }}
-      - name: Cache Julia depot
-        uses: actions/cache@v6
+      # One depot per Julia version and OS, shared by the test groups, which
+      # have the same dependencies. Do not cache on macOS, whose jobs run only
+      # on main.
+      - id: depot
+        if: runner.os != 'macOS'
+        uses: CliMA/ClimaAtmos.jl/.github/actions/julia-depot-restore@e2f46334529328d760d76eee5dcc6ef40a959084
         with:
-          # Cache Julia's depot
-          path: |
-            ~/.julia/packages
-            ~/.julia/compiled
-            ~/.julia/artifacts
-            ~/.julia/scratchspaces
-            ~/.julia/registries
-            ~/.julia/logs
-          # The cache key includes the OS, Julia version, and the project's dependencies
-          key: ${{ matrix.os }}-julia-${{ matrix.version }}-${{ hashFiles('**/Project.toml', '**/Manifest.toml') }}
-          # Fallback to a depot of the same Julia version only; the compiled
-          # caches of another version do not apply
-          restore-keys: |
-            ${{ matrix.os }}-julia-${{ matrix.version }}-
+          prefix: ci-julia${{ matrix.version }}-${{ runner.os }}
+          hash: ${{ hashFiles('Project.toml', 'test/Project.toml') }}
+          artifacts: false
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
         env:
           CLIMALAND_TEST_GROUP: ${{ matrix.test_group }}
+          # Limit the tests to two workers so they do not run out of memory.
+          # macOS already uses a single worker.
+          PTR_NUM_JOBS: ${{ runner.os != 'macOS' && '2' || '' }}
       - uses: julia-actions/julia-processcoverage@v1
         with:
           file: lcov.info
@@ -66,3 +67,9 @@ jobs:
         with:
           file: lcov.info
           token: ${{secrets.CODECOV_TOKEN}}
+      - uses: CliMA/ClimaAtmos.jl/.github/actions/julia-depot-save@e2f46334529328d760d76eee5dcc6ef40a959084
+        if: ${{ !cancelled() && runner.os != 'macOS' }}
+        with:
+          key: ${{ steps.depot.outputs.key }}
+          cache-hit: ${{ steps.depot.outputs.cache-hit }}
+          artifacts: false

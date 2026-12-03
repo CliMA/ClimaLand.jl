@@ -119,6 +119,18 @@ function grace_twsa_data(; context = nothing)
 end
 
 """
+    mauna_loa_co2_path(; context = nothing)
+
+Return the path to the text file of monthly mean atmospheric CO2 at Mauna Loa (ppm), from
+March 1958 to September 2024: Lan, X., Tans, P. and Thoning, K.W., NOAA/GML
+(gml.noaa.gov/ccgg/trends/), and Keeling, R., Scripps Institution of Oceanography
+(scrippsco2.ucsd.edu/).
+"""
+function mauna_loa_co2_path(; context = nothing)
+    return joinpath(@clima_artifact("co2_dataset", context), "co2_mm_mlo.txt")
+end
+
+"""
     find_era5_year_paths(start_date, stop_date; context = nothing)
 
 Find the appropriate files of ERA5 forcing data to run a simuation starting on
@@ -327,6 +339,17 @@ below ground, of Xu et al. (2021), in kg C m^-2 on a 1° grid, NaN over ocean.
 function xusaatchi_woody_carbon_path(; context = nothing)
     dir = @clima_artifact("xusaatchi_woody_carbon", context)
     return joinpath(dir, "xusaatchi_woody_carbon_1deg.nc")
+end
+
+"""
+    fan2017_water_table_depth_path(; context = nothing)
+
+Return the path to the water table depth of Fan et al. (2017) on a 
+1° grid; NaN without land data.
+"""
+function fan2017_water_table_depth_path(; context = nothing)
+    dir = @clima_artifact("fan2017_water_table_depth_1degree", context)
+    return joinpath(dir, "fan2017_wtd_1deg.nc")
 end
 
 

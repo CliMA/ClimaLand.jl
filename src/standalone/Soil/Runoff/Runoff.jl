@@ -493,4 +493,17 @@ function get_soil_fsat(runoff_model::TOPMODELRunoff, Y, p, depth)
     )
 end
 
+"""
+    get_water_table_depth(runoff_model, Y, p, depth)
+
+A helper function which returns the depth below the surface of the water table
+based on the type of runoff model being used. For `TOPMODELRunoff`, this is the
+depth of the soil column `depth` minus the saturated height of liquid water
+`p.soil.h∇`. Because currently we define this depth using ϑ_l, supersaturated layers 
+could make `p.soil.h∇` exceed `depth`, in which case we cap this at 0.
+"""
+get_water_table_depth(runoff_model::AbstractRunoffModel, Y, p, depth) = nothing
+get_water_table_depth(runoff_model::TOPMODELRunoff, Y, p, depth) =
+    @. lazy(max(depth - p.soil.h∇, 0))
+
 end
