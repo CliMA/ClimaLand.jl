@@ -174,7 +174,7 @@ diagnostics = ClimaLand.default_diagnostics(
     outdir;
     conservation_period = Day(10),
 )
-ic_path = "../ClimaArtifacts/tmp_spinup/tmp_ic/tmp_spunup_ic.nc"
+ic_path = "/home/kdeck/ClimaArtifacts/tmp_spinup/tmp_ic/tmp_spunup_ic.nc"
     set_ic! = ClimaLand.Simulations.make_set_initial_state_from_file(ic_path,
         model,
     )
