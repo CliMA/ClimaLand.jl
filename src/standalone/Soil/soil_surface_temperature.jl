@@ -191,6 +191,7 @@ function update_soil_T_sfc_scheme(
     Tf_depressed,
     frozen,
     earth_param_set,
+    σ_bare
 )
     T_sfc = inputs.T_sfc_guess
     q_air = SurfaceFluxes.interior_vapor_specific_humidity(inputs)
@@ -229,6 +230,7 @@ function update_soil_T_sfc_scheme(
         σ,
         SW_n,
         LW_d,
+        σ_bare
     )
 end
 
@@ -399,6 +401,8 @@ Called from [`update_soil_surface_temperature!`](@ref).
     frozen::Bool,
     z_sfc,
     displ,
+    σ_bare,
+    T_canopy,
     P_atmos,
     T_atmos,
     q_atmos,
@@ -413,9 +417,11 @@ Called from [`update_soil_surface_temperature!`](@ref).
 ) where {UDT, UDQ}
     surface_flux_params = LP.surface_fluxes_parameters(earth_param_set)
     _σ = LP.Stefan(earth_param_set)
+    r_over_rg = (1-σ_bare)
+    T_eff = T_top*(1-r_over_rg) + r_over_rg * T_canopy
     update_T(args...) = update_soil_T_sfc_scheme(
         args...,
-        T_top,
+        T_eff,
         r,
         ϵ,
         _σ,
@@ -427,6 +433,7 @@ Called from [`update_soil_surface_temperature!`](@ref).
         Tf_depressed,
         frozen,
         earth_param_set,
+        σ_bare
     )
     update_q(args...) = update_soil_q_vap_sfc_scheme(
         args...,
@@ -638,6 +645,8 @@ function update_soil_surface_temperature!(
         frozen,
         z_sfc,
         displ,
+        (1 .-p.σ_canopy),
+        Y.canopy.energy.T,
         p.drivers.P,
         T_atmos,
         q_atmos,

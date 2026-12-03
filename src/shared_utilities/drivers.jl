@@ -1076,6 +1076,7 @@ function surface_temperature_newton_update(
     σ,
     SW_n,
     LW_d,
+    σ_bare
 )
     T_sfc = inputs.T_sfc_guess
     E = SurfaceFluxes.evaporation(
@@ -1105,7 +1106,7 @@ function surface_temperature_newton_update(
     _LH_v0 = Thermodynamics.Parameters.LH_v0(thermo_params)
     cp_d = Thermodynamics.Parameters.cp_d(thermo_params)
     LW_n = -ϵ * (LW_d - σ * T_sfc^4)
-    F = SW_n + LW_n + L + H
+    F = SW_n + LW_n + (L + H)*σ_bare
     ∂F∂T = 4 * ϵ * σ * T_sfc^3 + ρ_sfc * g_h * (_LH_v0 * ∂q_sfc∂T + cp_d)
     ΔT = -(r * F + (T_sfc - T_below)) / (r * ∂F∂T + 1)
     return clamp(T_sfc + ΔT, T_sfc / 2, T_max)

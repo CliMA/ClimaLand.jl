@@ -519,6 +519,11 @@ function lsm_aux_vars(m::LandModel)
         :α_ground,
         :bare_soil_fraction,
         :lake_fraction,
+        :G_soil,
+        :G_snow,
+        :κ_over_snow,
+        :κ_over_soil,
+        :σ_canopy
     )
     base =
         has_root_dryness_norm(m.canopy) ? (base..., :root_dryness_norm) : base
@@ -562,6 +567,11 @@ function lsm_aux_types(m::LandModel{FT}) where {FT}
         NamedTuple{(:PAR, :NIR), Tuple{FT, FT}},
         FT,
         FT,
+        FT,
+        FT,
+        FT,
+        FT,
+        FT
     )
     base = has_root_dryness_norm(m.canopy) ? (base..., FT) : base
     base = has_soil_litter_input(m.canopy.biomass) ? (base..., FT) : base
@@ -601,6 +611,11 @@ function lsm_aux_domain_names(m::LandModel)
         :surface,
         :surface,
         :surface,
+        :surface,
+        :surface,
+        :surface,
+        :surface,
+        :surface
     )
     base = has_root_dryness_norm(m.canopy) ? (base..., :surface) : base
     base =
@@ -689,13 +704,25 @@ function make_update_boundary_fluxes(
         # The canopy turbulent fluxes come first: the ground skin solves in
         # lsm_radiant_energy_fluxes! read the canopy-air state they produce
         Canopy.canopy_turbulent_fluxes!(p, land.canopy, Y, t)
-
+        LAI = p.canopy.biomass.area_index.leaf
+        SAI = p.canopy.biomass.area_index.leaf
+        AI_max = 2
+        @. p.σ_canopy = (1-exp(-min(LAI + SAI, AI_max))/(1-exp(-AI_max)));
         # update root extraction
         # For steady state plant hydraulics, this requires transpiration to be computed first, above
         update_root_extraction!(p, Y, t, land) # defined in src/integrated/soil_canopy_root_interactions.jl
         update_soil_litter_input!(p, Y, t, land) # defined in src/integrated/soil_canopy_carbon_interactions.jl
 
         # Radiation - updates Rn for soil, lake, snow also
+        κ_snow = p.snow.κ
+        κ_soil = ClimaLand.Domains.top_center_to_surface(p.soil.κ)
+        T_soil = ClimaLand.Domains.top_center_to_surface(p.soil.T)
+        Δz_top = land.soil.domain.fields.Δz_top
+        @. p.κ_over_snow = κ_snow/max(p.snow.z_snow, eps(FT))
+        @. p.κ_over_soil = κ_soil/Δz_top;
+        @. p.G_snow = -p.κ_over_snow * (Y.canopy.energy.T - p.snow.T);
+        @. p.G_soil = -p.κ_over_soil * (Y.canopy.energy.T - T_soil);
+
         lsm_radiant_energy_fluxes!(
             p,
             land,
@@ -703,6 +730,7 @@ function make_update_boundary_fluxes(
             Y,
             t,
         )
+
         # Compute the ground heat flux in place:
         update_soil_snow_ground_heat_flux!(
             p,
@@ -1200,7 +1228,7 @@ NVTX.@annotate function soil_boundary_fluxes!(
     @. p.soil.top_bc.water =
         p.soil.infiltration +
         p.excess_water_flux +
-        p.bare_soil_fraction * p.soil.turbulent_fluxes.vapor_flux_liq
+        p.bare_soil_fraction * p.soil.turbulent_fluxes.vapor_flux_liq*(1-p.σ_canopy)
     # The actual boundary condition is a mix of liquid water infiltration and
     # evaporation. The infiltration already has accounted for snow cover fraction,
     # because the influx it is computed from has accounted for that.
@@ -1210,8 +1238,8 @@ NVTX.@annotate function soil_boundary_fluxes!(
     @. p.soil.top_bc.heat =
         p.bare_soil_fraction * (
             p.soil.R_n +
-            p.soil.turbulent_fluxes.lhf +
-            p.soil.turbulent_fluxes.shf
+            (1-p.σ_canopy)*(p.soil.turbulent_fluxes.lhf + p.soil.turbulent_fluxes.shf) +
+            p.σ_canopy * p.G_soil
         ) +
         p.excess_heat_flux +
         p.snow.snow_cover_fraction * p.ground_heat_flux +
@@ -1333,11 +1361,11 @@ NVTX.@annotate function snow_boundary_fluxes!(
 
     @. p.snow.total_water_flux =
         P_snow * (1 - p.lake_fraction) +
-        (P_liq + p.snow.turbulent_fluxes.vapor_flux - p.snow.water_runoff) *
+        (P_liq + (1-p.σ_canopy)*p.snow.turbulent_fluxes.vapor_flux - p.snow.water_runoff) *
         p.snow.snow_cover_fraction
     @. p.snow.liquid_water_flux =
         (
-            P_liq + p.snow.turbulent_fluxes.vapor_flux * p.snow.q_l -
+            P_liq + (1-p.σ_canopy)*p.snow.turbulent_fluxes.vapor_flux * p.snow.q_l -
             p.snow.water_runoff
         ) * p.snow.snow_cover_fraction
 
@@ -1356,8 +1384,8 @@ NVTX.@annotate function snow_boundary_fluxes!(
     @. p.snow.total_energy_flux =
         e_flux_falling_snow * (1 - p.lake_fraction) +
         (
-            p.snow.turbulent_fluxes.lhf +
-            p.snow.turbulent_fluxes.shf +
+            (1-p.σ_canopy)*(p.snow.turbulent_fluxes.lhf +
+                            p.snow.turbulent_fluxes.shf) + p.σ_canopy * p.G_snow +
             p.snow.R_n - p.snow.energy_runoff - p.ground_heat_flux +
             e_flux_falling_rain
         ) * p.snow.snow_cover_fraction

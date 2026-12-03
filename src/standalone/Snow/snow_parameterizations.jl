@@ -733,6 +733,7 @@ end
         ϵ,
         SW_n,
         LW_d,
+σ_bare
 )
 
 A helper function for the Surface Fluxes computation which, given a 
@@ -766,6 +767,7 @@ function update_T_sfc_scheme(
     ϵ,
     SW_n,
     LW_d,
+    σ_bare
 )
     T_sfc = inputs.T_sfc_guess
     ρ_sfc = SurfaceFluxes.surface_density(
@@ -803,6 +805,7 @@ function update_T_sfc_scheme(
         σ,
         SW_n,
         LW_d,
+        σ_bare
     )
 end
 
@@ -867,6 +870,8 @@ cache stores no flux derivatives.
     q_l,
     z_sfc,
     displ,
+    σ_bare,
+    T_canopy,
     P_atmos,
     T_atmos,
     q_atmos,
@@ -883,18 +888,22 @@ cache stores no flux derivatives.
     thermo_params = LP.thermodynamic_parameters(earth_param_set)
     surface_flux_params = LP.surface_fluxes_parameters(earth_param_set)
     _σ = LP.Stefan(earth_param_set)
+    FT = typeof(_σ)
     d = surface_temp_scaling_length(κ_snow, ρ_snow, z_snow, earth_param_set)
+    r_over_rg = d/max(z_snow, eps(FT)) * (1-σ_bare)
+    T_eff = T_bulk*(1- r_over_rg) +  r_over_rg * T_canopy
     update_q(args...) = update_q_vap_sfc_scheme(args..., q_l)
     update_T(args...) = update_T_sfc_scheme(
         args...,
         q_l,
-        T_bulk,
+        T_eff,
         κ_snow,
         d,
         _σ,
         ϵ_snow,
         SW_net,
         LW_d,
+        σ_bare
     )
     z_0m = SurfaceFluxes.momentum_roughness(
         roughness_model,
@@ -1013,6 +1022,8 @@ function update_surf_temp!(
         p.snow.q_l,
         z_sfc,
         displ,
+        (1 .-p.σ_canopy),
+        Y.canopy.energy.T,
         p.drivers.P,
         T_atmos,
         q_atmos,

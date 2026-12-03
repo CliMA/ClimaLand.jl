@@ -183,7 +183,7 @@ function make_compute_imp_tendency(
                 p.canopy.radiative_transfer.SW_n +
                 p.canopy.turbulent_fluxes.shf +
                 p.canopy.turbulent_fluxes.lhf -
-                p.canopy.energy.fa_energy_roots
+                p.canopy.energy.fa_energy_roots - (p.G_snow*p.snow.snow_cover_fraction+p.G_soil*(1 - p.snow.snow_cover_fraction)) * p.σ_canopy
             ) /
             (ac_canopy * max(area_index.leaf + area_index.stem, eps(FT))),
             (p.drivers.T - Y.canopy.energy.T) / absent_canopy_relaxation_time,
@@ -253,11 +253,12 @@ function ClimaLand.make_compute_jacobian(
         earth_param_set = canopy.earth_param_set
         _σ = LP.Stefan(earth_param_set)
         @. ∂LW_n∂T = -2 * 4 * _σ * ϵ_c * Y.canopy.energy.T^3 # ≈ ϵ_ground = 1
+        ∂G∂T = @. lazy((-p.κ_over_snow*p.snow.snow_cover_fraction-p.κ_over_soil*(1 - p.snow.snow_cover_fraction)) * p.σ_canopy)
         @. ∂Tres∂T =
             float(dtγ) * MatrixFields.DiagonalMatrixRow(
                 ifelse(
                     plants_present(area_index.leaf, area_index.stem),
-                    (∂LW_n∂T - ∂shf∂T - ∂lhf∂T) / (
+                    (∂LW_n∂T - ∂shf∂T - ∂lhf∂T+ ∂G∂T) / (
                         ac_canopy *
                         max(area_index.leaf + area_index.stem, eps(FT))
                     ),

@@ -43,7 +43,7 @@ site_ID_val = FluxnetSimulations.replace_hyphen(site_ID)
 data_dt = FluxnetSimulations.get_data_dt(site_ID)
 
 # Same timestep and soil layers as the global runs
-Δt = 900.0
+Δt = 225.0
 domain = Column(;
     zlim = (FT(-15), FT(0)),
     nelements = 15,
@@ -93,6 +93,10 @@ diags = ClimaLand.default_diagnostics(
         "lwu",
         "swc",
         "tsoil",
+        "tair",
+        "ct",
+        "snowtb",
+        "snowtsfc",
         "swe",
         "lai",
     ],
@@ -117,7 +121,7 @@ LandSimVis.make_diurnal_timeseries(
     diags,
     start_date;
     savedir,
-    short_names = ["gpp", "er", "lhf", "shf", "swu", "lwu"],
+    short_names = ["gpp", "er", "lhf", "shf", "swu", "lwu", "tsoil", "snowtb", "snowtsfc", "tair", "ct"],
     spinup_date = start_date + Day(30),
     comparison_data,
 )

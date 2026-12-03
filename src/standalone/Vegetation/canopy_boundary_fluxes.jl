@@ -724,54 +724,12 @@ hydrostatic difference across a canopy is below 0.1 %.
 """
 function subcanopy_forcing(canopy::CanopyModel, p, Y)
     atmos = canopy.boundary_conditions.atmos
-    sfp = canopy.boundary_conditions.turbulent_flux_parameterization
-    (; displ, z_0m, subcanopy_min_reference_height, subcanopy_wind_extinction) =
-        sfp
-    h_forcing = atmos.h # measured according to atmos.reference
     atmos_gustiness = ClimaLand.gustiness_spec(atmos)
-    surface_flux_params =
-        LP.surface_fluxes_parameters(ClimaLand.get_earth_param_set(canopy))
-    floor =
-        SurfaceFluxes.minimum_wind_speed(atmos_gustiness, surface_flux_params)
-    h_canopy = canopy.biomass.height
-    area_index = p.canopy.biomass.area_index
-    u = p.drivers.u
-    plants = @. lazy(plants_present(area_index.leaf, area_index.stem))
-    z_subcanopy = @. lazy(
-        subcanopy_reference_height(
-            displ,
-            z_0m,
-            subcanopy_min_reference_height,
-            h_forcing,
-            atmos.reference,
-        ),
-    ) # Relative to the ground
-    z_atmos = @. lazy(
-        atmos_elevation_rel_ground(h_forcing, displ, z_0m, atmos.reference),
-    )
-    u_atmos = @. lazy(
-        ifelse(
-            plants,
-            subcanopy_wind(
-                u,
-                floor,
-                z_atmos, # relative to ground
-                z_subcanopy,
-                h_canopy, # elevation of canopy top relative to ground
-                displ,
-                z_0m,
-                area_index.leaf + area_index.stem,
-                subcanopy_wind_extinction,
-            ),
-            u,
-        ),
-    )
-    T_ca = p.canopy.turbulent_fluxes.T_sfc
-    q_ca = p.canopy.turbulent_fluxes.q_sfc
-    T_atmos = @. lazy(ifelse(plants, T_ca, p.drivers.T))
-    q_atmos = @. lazy(ifelse(plants, q_ca, p.drivers.q))
-    h_atmos = @. lazy(ifelse(plants, z_subcanopy, z_atmos))
-    gustiness = ground_gustiness(atmos_gustiness, plants)
+    T_atmos = p.drivers.T
+    q_atmos = p.drivers.q
+    h_atmos = atmos.h
+    u_atmos = p.drivers.u
+    gustiness = atmos_gustiness
     return (;
         h_atmos,
         u_atmos,
