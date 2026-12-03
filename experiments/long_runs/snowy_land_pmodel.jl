@@ -174,8 +174,8 @@ diagnostics = ClimaLand.default_diagnostics(
     outdir;
     conservation_period = Day(10),
 )
-set_ic! =
-    ClimaLand.Simulations.make_set_initial_state_from_atmos_and_parameters(
+ic_path = "../ClimaArtifacts/tmp_spinup/tmp_ic/tmp_spunup_ic.nc"
+    set_ic! = make_set_initial_state_from_file(ic_path,
         model,
     )
 simulation =
