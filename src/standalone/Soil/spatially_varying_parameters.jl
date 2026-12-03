@@ -396,7 +396,7 @@ function soil_composition_parameters(
         subsurface_space;
         regridder_type,
         regridder_kwargs = (; extrapolation_bc, interpolation_method),
-    )
+    ) .* 0
 
     ν_ss_quartz = SpaceVaryingInput(
         path,

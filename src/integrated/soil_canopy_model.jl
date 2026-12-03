@@ -116,6 +116,7 @@ end
             LAI,
             toml_dict;
             prognostic_land_components = (:canopy, :soil, :soilco2),
+            energy = Canopy.PrescribedCanopyTempModel{FT}(),
             soil_moisture_stress = PiecewiseMoistureStressModel{FT}(domain, toml_dict; soil_params = (;ν = soil.parameters.ν, θ_r = soil.parameters.θ_r, hydrology_cm = soil.parameters.hydrology_cm)),
             biomass = isnothing(biomass) ? Canopy.PrescribedBiomassModel{FT}(Domains.obtain_surface_domain(domain), LAI, Canopy.modis_max_lai(Domains.obtain_surface_domain(domain).space.surface), toml_dict) : biomass,
             hydraulics = Canopy.SteadyStateModel{FT}(),
@@ -167,6 +168,7 @@ function SoilCanopyModel{FT}(
         LAI,
         toml_dict;
         prognostic_land_components = (:canopy, :soil, :soilco2),
+        energy = Canopy.PrescribedCanopyTempModel{FT}(),
         soil_moisture_stress = Canopy.PiecewiseMoistureStressModel{FT}(
             domain,
             toml_dict;
@@ -218,14 +220,11 @@ in order to emit the same `LW_u` as the land surface does. This is called the
 and is not the same as the skin temperature (defined e.g. Equation 7.13 of  Bonan, 2019, Climate Change and Terrestrial Ecosystem Modeling.  DOI: 10.1017/9781107339217).
 """
 function lsm_aux_vars(m::SoilCanopyModel)
-    base = (
+    base = (:turbulent_fluxes,
         :root_extraction,
         :root_energy_extraction,
         :LW_u,
         :SW_u,
-        :T_sfc,
-        :ϵ_sfc,
-        :α_sfc,
         :scratch1,
         :scratch2,
     )
@@ -242,7 +241,8 @@ The types of the additional auxiliary variables that are
 included in the integrated Soil-Canopy model.
 """
 function lsm_aux_types(m::SoilCanopyModel{FT}) where {FT}
-    base = (FT, FT, FT, FT, FT, FT, FT, FT, FT)
+    tftype = @NamedTuple{lhf::FT, shf::FT, G::FT, soil_vapor_flux_ice::FT, soil_vapor_flux_liq::FT, transpiration::FT, T_sfc::FT}
+    base = (tftype, FT, FT, FT, FT, FT, FT)
     base = has_root_dryness_norm(m.canopy) ? (base..., FT) : base
     return has_soil_litter_input(m.canopy.biomass) ? (base..., FT) : base
 end
@@ -254,12 +254,9 @@ The domain names of the additional auxiliary variables that are
 included in the integrated Soil-Canopy model.
 """
 function lsm_aux_domain_names(m::SoilCanopyModel)
-    base = (
+    base = (:surface,
         :subsurface,
         :subsurface,
-        :surface,
-        :surface,
-        :surface,
         :surface,
         :surface,
         :surface,
@@ -269,7 +266,7 @@ function lsm_aux_domain_names(m::SoilCanopyModel)
     return has_soil_litter_input(m.canopy.biomass) ? (base..., :subsurface) :
            base
 end
-
+include("skin_temp.jl")
 """
     make_update_boundary_fluxes(
         land::SoilCanopyModel{FT, MM, SM, RM},
@@ -299,30 +296,18 @@ function make_update_boundary_fluxes(
     update_soil_bf! = make_update_boundary_fluxes(land.soil)
     update_soilco2_bf! = make_update_boundary_fluxes(land.soilco2)
     NVTX.@annotate function update_boundary_fluxes!(p, Y, t)
-        # The canopy turbulent fluxes come first: the soil skin solve in
-        # lsm_radiant_energy_fluxes! reads the canopy-air state they produce
-        Canopy.canopy_turbulent_fluxes!(p, land.canopy, Y, t)
-
-        # update root extraction - for steady state hydraulics models, transpiration, computed above, is needed here.
-        update_root_extraction!(p, Y, t, land)
+        update_skin_temperature!(land, Y, p, t)# computes ET, H, LE, LW_u, SW_u# currently ignores energy extraction of roots
+        #p.turbulent_fluxes.vapor_flux_liq_soil, p.turbulent_fluxes.vapor_flux_ice_soil, p.turbulent_fluxes.G
+        p.canopy.turbulent_fluxes.vapor_flux .= p.turbulent_fluxes.transpiration
+        # update root extraction - uses p.canopy.turbulent_fluxes.vapor_flux
+        update_root_extraction!(p, Y, t, land) # sets sink for soil
         update_soil_litter_input!(p, Y, t, land) # defined in src/integrated/soil_canopy_carbon_interactions.jl
-
-        # Radiation
-        lsm_radiant_energy_fluxes!(
-            p,
-            land,
-            land.canopy.radiative_transfer,
-            Y,
-            t,
-        )
-
-        update_soil_bf!(p, Y, t)
-        Canopy.canopy_root_fluxes!(p, land.canopy, Y, t)
+        update_soil_bf!(p, Y, t) # sets a state BC on soil temp at the surface= T_skin
+        Canopy.canopy_root_fluxes!(p, land.canopy, Y, t) # sets fa_roots and fa_energy_roots for the canopy
         update_soilco2_bf!(p, Y, t)
     end
     return update_boundary_fluxes!
 end
-
 
 function make_update_implicit_cache(
     land::SoilCanopyModel{FT, MM, SM, RM},
@@ -342,163 +327,12 @@ function make_update_implicit_cache(
         update_imp_aux_soil!(p, Y, t)
         update_imp_aux_soilco2!(p, Y, t)
         update_imp_aux_canopy!(p, Y, t)
-        # Radiation - updates Rn for soil and snow also
-        implicit_radiant_energy_fluxes!(
-            p,
-            land,
-            land.canopy.radiative_transfer,
-            Y,
-            t,
-        )
-        # Effective (radiative) land properties
-        set_eff_land_radiation_properties!(
-            p,
-            land.soil.parameters.earth_param_set,
-        )
         update_imp_bf_soil!(p, Y, t)
         update_imp_bf_soilco2!(p, Y, t)
         update_imp_bf_canopy!(p, Y, t)
     end
     return update_implicit_cache!
 end
-
-"""
-    lsm_radiant_energy_fluxes!(p, land::SoilCanopyModel{FT},
-                                canopy_radiation::Canopy.AbstractRadiationModel{FT},
-                                Y,
-                                t,
-                                ) where {FT}
-
-
-A function which computes the net radiation at the ground surface
-given the canopy radiation model, as well as the upwelling radiation - and hence
-effective albedo, emissivity, and temperature -  and the net canopy radiation.
-
-Returns the correct radiative fluxes for bare ground in the case
-where the canopy LAI is zero. Note also that this serves the role of
-`canopy_radiant_energy_fluxes!`, which computes the net canopy radiation
-when the Canopy is run in standalone mode.
-"""
-function lsm_radiant_energy_fluxes!(
-    p,
-    land::SoilCanopyModel,
-    canopy_radiation::Canopy.AbstractRadiationModel,
-    Y,
-    t,
-)
-    canopy = land.canopy
-    earth_param_set = canopy.earth_param_set
-    _σ = LP.Stefan(earth_param_set)
-    LW_d = p.drivers.LW_d
-
-    T_canopy = ClimaLand.Canopy.canopy_temperature(canopy.energy, canopy, Y, p)
-
-    α_soil_PAR = p.soil.PAR_albedo
-    α_soil_NIR = p.soil.NIR_albedo
-    ϵ_soil = land.soil.parameters.emissivity
-
-    # in W/m^2
-    LW_d_canopy = p.scratch1
-    LW_u_soil = p.scratch2
-    LW_net_canopy = p.canopy.radiative_transfer.LW_n
-    SW_net_canopy = p.canopy.radiative_transfer.SW_n
-    R_net_soil = p.soil.R_n
-    LW_u = p.LW_u
-    SW_u = p.SW_u
-    par_d = p.canopy.radiative_transfer.par_d
-    nir_d = p.canopy.radiative_transfer.nir_d
-    f_abs_par = p.canopy.radiative_transfer.par.abs
-    f_abs_nir = p.canopy.radiative_transfer.nir.abs
-    f_refl_par = p.canopy.radiative_transfer.par.refl
-    f_refl_nir = p.canopy.radiative_transfer.nir.refl
-    f_trans_par = p.canopy.radiative_transfer.par.trans
-    f_trans_nir = p.canopy.radiative_transfer.nir.trans
-    # in total: d - u = CANOPY_ABS + (1-α_soil)*CANOPY_TRANS
-    # SW upwelling  = reflected par + reflected nir
-    @. SW_u = par_d * f_refl_par + f_refl_nir * nir_d
-
-    # net canopy
-    @. SW_net_canopy = f_abs_par * par_d + f_abs_nir * nir_d
-
-    # net soil SW = (1-α)*trans for par and nir, the SW_n of the skin solve
-    @. R_net_soil .=
-        f_trans_nir * nir_d * (1 - α_soil_NIR) +
-        f_trans_par * par_d * (1 - α_soil_PAR)
-
-    ϵ_canopy = p.canopy.radiative_transfer.ϵ # this takes into account LAI/SAI
-    @. LW_d_canopy = ((1 - ϵ_canopy) * LW_d + ϵ_canopy * _σ * T_canopy^4) # double checked
-
-    # R_net_soil is positive towards the soil; the skin solve takes SW_n
-    # positive upward
-    SW_n_soil = @. lazy(-R_net_soil)
-    # The soil surface below the canopy exchanges with the air at the
-    # sub-canopy reference height, with the wind there; bare ground is forced
-    # as a standalone surface
-    soil_forcing = ground_forcing(land, Y, p)
-    Soil.update_soil_surface_temperature!(
-        land.soil,
-        SW_n_soil,
-        LW_d_canopy,
-        Y,
-        p,
-        t;
-        soil_forcing...,
-    )
-
-    T_soil = ClimaLand.component_temperature(land.soil, Y, p)
-
-    # Working through the math, this satisfies: LW_d - LW_u = LW_c + LW_soil
-    @. LW_u_soil = ϵ_soil * _σ * T_soil^4 + (1 - ϵ_soil) * LW_d_canopy # double checked
-    # This is a sign inconsistency. Here Rn is positive if towards soil. X_X
-    @. R_net_soil += ϵ_soil * LW_d_canopy - ϵ_soil * _σ * T_soil^4 # double checked
-    @. LW_net_canopy =
-        ϵ_canopy * LW_d - 2 * ϵ_canopy * _σ * T_canopy^4 + ϵ_canopy * LW_u_soil
-
-    @. LW_u = (1 - ϵ_canopy) * LW_u_soil + ϵ_canopy * _σ * T_canopy^4 # double checked
-end
-
-"""
-    implicit_radiant_energy_fluxes!(p, land::SoilCanopyModel{FT},
-                                    canopy_radiation::Canopy.AbstractRadiationModel{FT},
-                                    Y,
-                                    t,
-                                    ) where {FT}
-
-
-A function which updates terms which depend on canopy temperature
-and are implicit.
-"""
-function implicit_radiant_energy_fluxes!(
-    p,
-    land::SoilCanopyModel{FT},
-    canopy_radiation::Canopy.AbstractRadiationModel{FT},
-    Y,
-    t,
-) where {FT}
-    canopy = land.canopy
-    earth_param_set = canopy.earth_param_set
-    _σ = LP.Stefan(earth_param_set)
-    LW_d = p.drivers.LW_d
-
-    ϵ_canopy = p.canopy.radiative_transfer.ϵ # this takes into account LAI/SAI
-    T_canopy = ClimaLand.Canopy.canopy_temperature(canopy.energy, canopy, Y, p)
-    ϵ_soil = land.soil.parameters.emissivity
-    T_soil = ClimaLand.component_temperature(land.soil, Y, p)
-
-    # in W/m^2
-    LW_d_canopy = p.scratch1
-    LW_u_soil = p.scratch2
-    LW_net_canopy = p.canopy.radiative_transfer.LW_n
-    LW_u = p.LW_u
-    # Working through the math, this satisfies: LW_d - LW_u = LW_c + LW_soil
-    @. LW_d_canopy = ((1 - ϵ_canopy) * LW_d + ϵ_canopy * _σ * T_canopy^4) # double checked
-    @. LW_u_soil = ϵ_soil * _σ * T_soil^4 + (1 - ϵ_soil) * LW_d_canopy # double checked
-    @. LW_net_canopy =
-        ϵ_canopy * LW_d - 2 * ϵ_canopy * _σ * T_canopy^4 + ϵ_canopy * LW_u_soil
-
-    @. LW_u = (1 - ϵ_canopy) * LW_u_soil + ϵ_canopy * _σ * T_canopy^4 # double checked
-end
-
 
 ### Extensions of existing functions to account for prognostic soil/canopy
 """
@@ -552,13 +386,11 @@ function soil_boundary_fluxes!(
     )
     # The actual boundary condition is a mix of liquid water infiltration and
     # evaporation.
+    p.soil.turbulent_fluxes.vapor_flux_liq .= p.turbulent_fluxes.soil_vapor_flux_liq
+    p.soil.turbulent_fluxes.vapor_flux_ice .= p.turbulent_fluxes.soil_vapor_flux_ice # used in the soil source
     @. p.soil.top_bc.water =
         p.soil.infiltration + p.soil.turbulent_fluxes.vapor_flux_liq
-    @. p.soil.top_bc.heat =
-        -p.soil.R_n +
-        p.soil.turbulent_fluxes.lhf +
-        p.soil.turbulent_fluxes.shf +
-        infiltration_energy_flux
+    @. p.soil.top_bc.heat = p.turbulent_fluxes.G + infiltration_energy_flux
     return nothing
 end
 
