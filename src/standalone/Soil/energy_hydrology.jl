@@ -163,10 +163,11 @@ function EnergyHydrologyParameters(
     )
     # Volumetric heat capacity of dry soil - per unit volume of soil
     # This is denoted č_ds (Equation 2.11) and is used in equation 2.9
-    ρc_ds = @. (1 - ν) * ρc_ss
+    ρc_ds = @. (1-ν) *ρc_ss
 
     κ_solid =
         Soil.κ_solid.(ν_ss_om, ν_ss_quartz, p.κ_om, p.κ_quartz, p.κ_minerals)
+
     κ_dry = Soil.κ_dry.(ρp, ν, κ_solid, LP.K_therm(earth_param_set))
     κ_sat_frozen = Soil.κ_sat_frozen.(κ_solid, ν, p.κ_ice)
     κ_sat_unfrozen = Soil.κ_sat_unfrozen.(κ_solid, ν, p.κ_liq)
