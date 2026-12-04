@@ -30,7 +30,7 @@ context = ClimaComms.context()
 ClimaComms.init(context)
 device = ClimaComms.device()
 device_suffix = device isa ClimaComms.CPUSingleThreaded ? "cpu" : "gpu"
-root_path = "snowy_land_pmodel_single_site_fmax_alaska"
+root_path = "snowy_land_pmodel_single_site_sweden"
 diagnostics_outdir = joinpath(root_path, "global_diagnostics")
 outdir =
     ClimaUtilities.OutputPathGenerator.generate_output_path(diagnostics_outdir)
@@ -67,13 +67,13 @@ function setup_model(
     return land
 end
 
-start_date = DateTime("2008-03-01")
-stop_date = DateTime("2012-03-01")
+start_date = DateTime("2008-01-01")
+stop_date = DateTime("2012-12-31")
 Δt = 900.0
-longlat = FT.((-151.2, 67.7))#FT.((-74.62, 48.8))
-zlim = FT.((-15, 0))
+longlat = FT.((16.17,63.6))#FT.((-151.2, 67.7))#FT.((-74.62, 48.8))
+zlim = FT.((-20, 0))
 nelements = 20
-dz_tuple = FT.((3, 0.04))
+dz_tuple = FT.((5, 0.04))
 domain = ClimaLand.Domains.Column(; zlim, longlat, nelements, dz_tuple);
 toml_dict = LP.create_toml_dict(FT)
 
@@ -98,13 +98,14 @@ diagnostics = ClimaLand.default_diagnostics(
         "ssr",
         "precip",
         "et",
-        "lai", "wtd", "sfsat", "swc", "si", "tsoil", "swe", "snowc", "iwc", "zfr",
+        "lai", "wtd", "sfsat", "swc", "si", "tsoil", "swe", "snowc", "iwc", "zfr","msf",
     ],
 );
-set_ic! =
-    ClimaLand.Simulations.make_set_initial_state_from_atmos_and_parameters(
+ic_path = "../ClimaArtifacts/tmp_spinup/tmp_ic/tmp_spunup_ic.nc"
+    set_ic! = ClimaLand.Simulations.make_set_initial_state_from_file(ic_path,
         model,
     )
+#    set_ic! = ClimaLand.Simulations.make_set_initial_state_from_atmos_and_parameters(model)
 simulation =
     LandSimulation(start_date, stop_date, Δt, model; set_ic!, outdir, diagnostics);
 
@@ -128,14 +129,15 @@ sfsat_data = NCDataset(joinpath(outdir, "sfsat_$(diag_dt_suffix)_average.nc"))["
 wtd_data = NCDataset(joinpath(outdir, "wtd_$(diag_dt_suffix)_average.nc"))["wtd"]
 iwc_data = NCDataset(joinpath(outdir, "iwc_$(diag_dt_suffix)_average.nc"))["iwc"]
 zfr_data = NCDataset(joinpath(outdir, "zfr_$(diag_dt_suffix)_average.nc"))["zfr"]
-infc_data = NCDataset(joinpath(outdir, "infc_$(diag_dt_suffix)_average.nc"))["infc"]
-
+msf_data = NCDataset(joinpath(outdir, "msf_$(diag_dt_suffix)_average.nc"))["msf"]
+et_data =  NCDataset(joinpath(outdir, "et_$(diag_dt_suffix)_average.nc"))["et"]
+p_data =  NCDataset(joinpath(outdir, "precip_$(diag_dt_suffix)_average.nc"))["precip"]
+trans_data =  NCDataset(joinpath(outdir, "trans_$(diag_dt_suffix)_average.nc"))["trans"]
 ν = parent(model.soil.parameters.ν)[:]
 θ_r = parent(model.soil.parameters.θ_r)[:]
 S(x; ν = ν,θ_r = 0.0 ) = (x .- θ_r)./(ν .- θ_r)
 y1 = "2011"
-y2 = "2012"
-dates= [DateTime("$(y1)-04-01"), DateTime("$(y1)-06-01"), DateTime("$(y1)-08-01"), DateTime("$(y1)-10-01"), DateTime("$(y1)-12-01"), DateTime("$(y2)-02-01")]
+dates= [DateTime("$(y1)-01-01"), DateTime("$(y1)-03-01"), DateTime("$(y1)-05-01"), DateTime("$(y1)-07-01"), DateTime("$(y1)-09-01"), DateTime("$(y1)-11-01")]
 using CairoMakie
 fig = Figure()
 for (i, d) in enumerate(dates)
@@ -144,7 +146,7 @@ for (i, d) in enumerate(dates)
 ax = Axis(fig[row,column], xlabel = "S", ylabel = "z", title = "$d")
 lines!(ax, S(swc_data[times[:] .== d, :][:]),z[:],  label = "", color = :red)
 lines!(ax, S(si_data[times[:] .== d, :][:]),z[:],  label = "", color = :red, linestyle= :dash)
-ylims!(ax, [-6, 0])
+ylims!(ax, [-4, 0])
 end
 save(joinpath(root_path, "swc2.png"), fig)
 
@@ -160,6 +162,27 @@ lines!(ax, times[:],sr_data[:, 1][:].+ssr_data[:, 1][:], color = :purple)
 ax = Axis(fig[2,2], xlabel = "", ylabel = "", title = "wtd")
 lines!(ax, times[:],wtd_data[:, 1][:])
 lines!(ax, times[:],zfr_data[:, 1][:], color = :red)
+ylims!(ax, [-4, 4])
 ax = Axis(fig[1,2], xlabel = "", ylabel = "", title = "fsat")
 lines!(ax, times[:],sfsat_data[:, 1][:])
 save(joinpath(root_path, "rates2.png"), fig)
+
+
+fig = Figure(size = (1000,1000))
+ax = Axis(fig[1,1], xlabel = "", ylabel = "")
+lines!(ax, times[:],et_data[:, 1][:])
+lines!(ax, times[:],trans_data[:, 1][:])
+ax = Axis(fig[2,1], xlabel = "", ylabel = "")
+lines!(ax, times[:],-1 .* p_data[:, 1][:])
+lines!(ax, times[:],(sr_data[:, 1][:] .+ ssr_data[:,1][:]) .* 1000)
+lines!(ax, times[:], zeros(length(times[:])) .+ parent(model.soil.parameters.K_sat)[end])
+ax = Axis(fig[1,2], xlabel = "", ylabel = "")
+lines!(ax, times[:],iwc_data[:, 1][:]./ 1000 ./ 0.1 ./ 0.52)
+ax = Axis(fig[2,2], xlabel = "", ylabel = "")
+lines!(ax, times[:],swc_data[:, end][:] ./ 0.52)
+lines!(ax, times[:],swc_data[:, end-1][:] ./ 0.52)
+lines!(ax, times[:],si_data[:, end][:] ./ 0.52)
+lines!(ax, times[:],si_data[:, end-1][:] ./ 0.52)
+
+save(joinpath(root_path, "else.png"), fig)
+
