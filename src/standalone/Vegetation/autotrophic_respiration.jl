@@ -83,13 +83,13 @@ function update_autotrophic_respiration!(
     SAI = area_index.stem
     RAI = area_index.root
     Rd_canopy = get_Rd_canopy(p, canopy.photosynthesis)
-    An_canopy = get_An_canopy(p, canopy.photosynthesis)
+    GPP_canopy = get_GPP(p, canopy.photosynthesis)
     T_canopy = canopy_temperature(canopy.energy, canopy, Y, p)
     @. p.canopy.autotrophic_respiration.Ra = compute_autrophic_respiration(
         autotrophic_respiration,
         SAI,
         RAI,
-        An_canopy,
+        GPP_canopy,
         Rd_canopy,
         T_canopy,
     )
@@ -99,7 +99,7 @@ end
     compute_autrophic_respiration(model::AutotrophicRespirationModel,
                                   SAI,
                                   RAI,
-                                  An_canopy,
+                                  GPP_canopy,
                                   Rd_canopy,
                                   T_canopy,
                                  )
@@ -112,7 +112,10 @@ Maintenance respiration is split by tissue. The leaf term uses `Rd_canopy`
 rate `Rd_ref` scaled by the time-constant area indices RAI/SAI, so they persist
 through winter. The root and stem terms are scaled by the Q10 factor
 `Q10^((T_canopy - T_ref)/10)`. The leaf term is not, since `Rd_canopy` already
-carries the temperature response of the photosynthesis model.
+carries the temperature response of the photosynthesis model. Growth respiration
+is a fraction of the gross assimilation left after maintenance respiration
+(Clark et al. 2011, Eq. 41), so leaf dark respiration, which is part of the
+maintenance term, is subtracted once.
 
 Clark, D. B., et al. "The Joint UK Land Environment Simulator (JULES), model description–Part 2: carbon fluxes and vegetation dynamics." Geoscientific Model Development 4.3 (2011): 701-722.
 """
@@ -120,7 +123,7 @@ function compute_autrophic_respiration(
     model::AutotrophicRespirationModel,
     SAI,
     RAI,
-    An_canopy,
+    GPP_canopy,
     Rd_canopy,
     T_canopy,
 )
@@ -134,7 +137,7 @@ function compute_autrophic_respiration(
     R_root = Rd_ref * RAI
     R_stem = Rd_ref * μs * SAI
     Rpm = R_leaf + f_T * (R_root + R_stem)
-    Rg = plant_respiration_growth(Rel, An_canopy, Rpm)
+    Rg = plant_respiration_growth(Rel, GPP_canopy, Rpm)
     Ra = Rpm + Rg
     return Ra # already canopy level
 end
@@ -170,16 +173,17 @@ end
 """
     plant_respiration_growth(
         Rel::FT, # Factor of relative contribution
-        An::FT, # Net photosynthesis
+        GPP::FT, # Gross photosynthesis
         Rpm::FT # Plant maintenance respiration
         ) where {FT}
 
-Computes plant growth respiration as a function of net photosynthesis (An),
-plant maintenance respiration (Rpm), and a relative contribution factor, Rel.
+Computes plant growth respiration as a fraction `Rel` of the gross
+photosynthesis (GPP) left after the plant maintenance respiration (Rpm),
+`Rel (GPP - Rpm)` (Clark et al. 2011, Eq. 41).
 """
-function plant_respiration_growth(Rel::FT, An::FT, Rpm::FT) where {FT}
+function plant_respiration_growth(Rel::FT, GPP::FT, Rpm::FT) where {FT}
     # Growth respiration cannot be negative.
-    Rg = Rel * max(An - Rpm, FT(0))
+    Rg = Rel * max(GPP - Rpm, FT(0))
     return Rg
 end
 

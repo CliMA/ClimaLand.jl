@@ -266,19 +266,19 @@ for FT in (Float32, Float64)
         # Tests for Autotrophic Respiration parameterisation
         ARmodel = AutotrophicRespirationModel{FT}(ARparams)
         Rd_canopy = Rd * LAI
-        An_canopy = An * LAI
+        GPP_canopy = A .* β .* LAI
         Ra = ClimaLand.Canopy.compute_autrophic_respiration.(
             ARmodel,
             SAI,
             RAI,
-            An_canopy,
+            GPP_canopy,
             Rd_canopy,
             T,
         )
         f_T = ARparams.Q10^((T - ARparams.T_ref) / FT(10))
         Rpm = @. Rd_canopy +
            f_T * (ARparams.Rd_ref * RAI + ARparams.Rd_ref * ARparams.μs * SAI)
-        Rg = @. ARparams.Rel * max(An_canopy - Rpm, FT(0))
+        Rg = @. ARparams.Rel * max(GPP_canopy - Rpm, FT(0))
         @test all(@.(Ra ≈ Rpm + Rg))
         # Rd has its own temperature response: Q10 scales only roots and stems
         ARmodel_Q10 = AutotrophicRespirationModel{FT}(
@@ -295,17 +295,17 @@ for FT in (Float32, Float64)
                     ARmodel_Q10,
                     SAI,
                     RAI,
-                    An_canopy,
+                    GPP_canopy,
                     Rd_canopy,
                     T,
-                ) ≈ Rpm_Q10 + ARparams.Rel * max(An_canopy - Rpm_Q10, FT(0))
+                ) ≈ Rpm_Q10 + ARparams.Rel * max(GPP_canopy - Rpm_Q10, FT(0))
             ),
         )
         @test all(
             @.(
                 ClimaLand.Canopy.plant_respiration_growth(
                     ARparams.Rel,
-                    An_canopy,
+                    GPP_canopy,
                     Rpm,
                 ) ≈ Rg
             ),
