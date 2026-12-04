@@ -1130,7 +1130,7 @@ tag = "AutotrophicRespirationParameters"
 ["autotrophic_respiration_Q10"]
 value = 1.0
 type = "float"
-description = "Q10 temperature sensitivity of maintenance respiration (unitless): multiplies Rpm by Q10^((T_air - T_ref)/10). Fixed at 1.0 (not calibrated), keeping the maintenance baseline seasonally flat."
+description = "Q10 temperature sensitivity of the root and stem maintenance respiration (unitless): multiplies them by Q10^((T_canopy - T_ref)/10). The leaf term, the dark respiration of the photosynthesis model, has its own temperature response. Fixed at 1.0 (not calibrated), keeping the maintenance baseline seasonally flat."
 tag = "AutotrophicRespirationParameters"
 
 ["autotrophic_respiration_T_ref"]
