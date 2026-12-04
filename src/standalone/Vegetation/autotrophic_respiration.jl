@@ -110,7 +110,9 @@ and growth respirations, inspired by the JULES model.
 Maintenance respiration is split by tissue. The leaf term uses `Rd_canopy`
 (∝ LAI) so it vanishes when leafless; the root and stem terms use a reference
 rate `Rd_ref` scaled by the time-constant area indices RAI/SAI, so they persist
-through winter. The sum is scaled by the Q10 factor `Q10^((T_canopy - T_ref)/10)`.
+through winter. The root and stem terms are scaled by the Q10 factor
+`Q10^((T_canopy - T_ref)/10)`. The leaf term is not, since `Rd_canopy` already
+carries the temperature response of the photosynthesis model.
 
 Clark, D. B., et al. "The Joint UK Land Environment Simulator (JULES), model description–Part 2: carbon fluxes and vegetation dynamics." Geoscientific Model Development 4.3 (2011): 701-722.
 """
@@ -131,7 +133,7 @@ function compute_autrophic_respiration(
     R_leaf = Rd_canopy
     R_root = Rd_ref * RAI
     R_stem = Rd_ref * μs * SAI
-    Rpm = f_T * (R_leaf + R_root + R_stem)
+    Rpm = R_leaf + f_T * (R_root + R_stem)
     Rg = plant_respiration_growth(Rel, An_canopy, Rpm)
     Ra = Rpm + Rg
     return Ra # already canopy level
