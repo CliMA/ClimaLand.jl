@@ -2,6 +2,13 @@ ClimaLand.jl Release Notes
 ========================
 main
 ----
+- ![][badge-🐛bugfix] `AutotrophicRespirationModel` counted the leaf dark respiration `Rd`
+  twice. Growth respiration is now a fraction of the GPP left after maintenance respiration,
+  `Rel * max(GPP - Rpm, 0)` (Clark et al. 2011, Eq. 41), instead of the net assimilation
+  `GPP - Rd` minus `Rpm`, which already contains `Rd`; plant respiration rises by `Rel * Rd`.
+  The Q10 factor of the maintenance respiration now scales only the root and stem terms, since
+  `Rd` has its own temperature response (no change at the default Q10 = 1).
+  PR [#2000](https://github.com/CliMA/ClimaLand.jl/pull/2000)
 - ![][badge-✨feature] Diagnostic `wtd`, the depth to the water table,
   and a water table leaderboard against
   Fan et al. (2017), from the new artifact `fan2017_water_table_depth_1degree`.
