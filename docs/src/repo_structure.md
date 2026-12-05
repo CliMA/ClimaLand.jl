@@ -122,3 +122,10 @@ subfolders:
 - Project.toml: Specifies dependencies needed for testing
 - runtests.jl: When `test` is ran from the package manager, this file is ran. It can also be
 manually ran using the `test` environment. This file runs all the other test scripts.
+
+The `CLIMALAND_TEST_GROUP` environment variable (`core`, `simulations`, or the default `all`) selects
+which tests `runtests.jl` runs. Running `all` in one job exceeds the memory of a GitHub runner, so
+GitHub CI runs one job per group. The list of groups lives in the default `test-groups` input of
+`.github/workflows/test-groups.yml`, a reusable workflow that `ci.yml` calls. Upstream packages call
+the same workflow (`uses: CliMA/ClimaLand.jl/.github/workflows/test-groups.yml@main`) to run every
+group of ClimaLand's `main` branch against their own checkout.

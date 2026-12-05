@@ -24,9 +24,13 @@ end
 
 @testset "Aqua tests (additional)" begin
     Aqua.test_undefined_exports(ClimaLand)
-    # Insolation is a direct dependency for the package extension
-    Aqua.test_stale_deps(ClimaLand; ignore = [:Insolation])
-    Aqua.test_deps_compat(ClimaLand)
+    # The downstream jobs of .github/workflows/test-groups.yml `Pkg.develop`
+    # the calling package into [deps], where it can be stale or lack [compat]
+    if get(ENV, "CLIMALAND_SKIP_DEPS_TESTS", "false") != "true"
+        # Insolation is a direct dependency for the package extension
+        Aqua.test_stale_deps(ClimaLand; ignore = [:Insolation])
+        Aqua.test_deps_compat(ClimaLand)
+    end
     Aqua.test_project_extras(ClimaLand)
     Aqua.test_piracies(ClimaLand)
 end

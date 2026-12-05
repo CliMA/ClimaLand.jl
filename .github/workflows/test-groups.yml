@@ -1,0 +1,128 @@
+# Runs the ClimaLand test groups of `test/runtests.jl`, one job per group.
+# A single job running every group exceeds the memory of a GitHub runner.
+#
+# ClimaLand's own `ci.yml` calls this workflow with `develop-caller: false`
+# to test the checked-out commit. Upstream packages call it to run the ClimaLand
+# tests:
+#
+#   jobs:
+#     climaland:
+#       uses: CliMA/ClimaLand.jl/.github/workflows/test-groups.yml@main
+#
+# The tested code is always ClimaLand's `main` branch, whatever ref the
+# workflow is called at, so call it at `@main` to keep the test-group list in
+# step with the code it tests.
+#
+# The caller's checkout is added to the ClimaLand environment with
+# `Pkg.develop`, so the caller's version must satisfy ClimaLand's `[compat]`.
+name: test-groups
+on:
+  workflow_call:
+    inputs:
+      julia-versions:
+        description: JSON list of Julia versions to test with.
+        type: string
+        default: '["1.13"]'
+      os:
+        description: JSON list of runner images to test on.
+        type: string
+        default: '["ubuntu-latest"]'
+      test-groups:
+        description: >-
+          JSON list of `CLIMALAND_TEST_GROUP` values from `test/runtests.jl`.
+        type: string
+        default: '["core", "simulations"]'
+      develop-caller:
+        description: >-
+          Test the `main` branch of `CliMA/ClimaLand.jl` with the calling
+          repository's checkout developed into its environment. With `false`,
+          test the calling repository itself, which must be ClimaLand.
+        type: boolean
+        default: true
+      coverage:
+        description: >-
+          Collect coverage and upload it to Codecov, from Ubuntu jobs with a
+          Julia version other than 1.10.
+        type: boolean
+        default: false
+      save-cache:
+        description: >-
+          Save the Julia depot to the caller's Actions cache on pushes to its
+          main branch, for later runs to restore. Off by default to spare
+          callers' cache quota. Needs the `actions: write` permission.
+        type: boolean
+        default: false
+    secrets:
+      CODECOV_TOKEN:
+        required: false
+
+jobs:
+  test:
+    name: ${{ matrix.version }} - ${{ matrix.os }} - ${{ matrix.test_group }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ${{ fromJSON(inputs.julia-versions) }}
+        os: ${{ fromJSON(inputs.os) }}
+        test_group: ${{ fromJSON(inputs.test-groups) }}
+    env:
+      CLIMALAND_TEST_GROUP: ${{ matrix.test_group }}
+      # `Pkg.develop` of the caller adds it to [deps] when ClimaLand does not
+      # depend on it directly, which the Aqua dependency checks would report.
+      CLIMALAND_SKIP_DEPS_TESTS: ${{ inputs.develop-caller }}
+    steps:
+      # ClimaLand goes at the workspace root in both modes, so that `--project`
+      # resolves to ClimaLand.
+      - if: ${{ !inputs.develop-caller }}
+        uses: actions/checkout@v7
+      - if: inputs.develop-caller
+        uses: actions/checkout@v7
+        with:
+          repository: CliMA/ClimaLand.jl
+      - if: inputs.develop-caller
+        uses: actions/checkout@v7
+        with:
+          path: _upstream
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.version }}
+      # One depot per Julia version and OS, shared by the test groups, which
+      # have the same dependencies. Do not cache on macOS, whose jobs run only
+      # on main.
+      - id: depot
+        if: runner.os != 'macOS'
+        uses: CliMA/ClimaAtmos.jl/.github/actions/julia-depot-restore@e2f46334529328d760d76eee5dcc6ef40a959084
+        with:
+          prefix: ${{ inputs.develop-caller && 'climaland-downstream' || 'ci' }}-julia${{ matrix.version }}-${{ runner.os }}
+          hash: ${{ hashFiles('Project.toml', 'test/Project.toml', '_upstream/Project.toml') }}
+          artifacts: false
+      # The restored registry can predate the caller's newest compat bounds.
+      - if: inputs.develop-caller
+        shell: bash
+        run: >-
+          julia --color=yes --project -e
+          'using Pkg; Pkg.Registry.update(); Pkg.develop(path = "_upstream")'
+      - uses: julia-actions/julia-buildpkg@v1
+      - uses: julia-actions/julia-runtest@v1
+        with:
+          # Coverage only from the latest Julia on Ubuntu
+          coverage: ${{ inputs.coverage && matrix.version != '1.10' && runner.os == 'Linux' }}
+        env:
+          # Limit the tests to two workers so they do not run out of memory.
+          # macOS already uses a single worker.
+          PTR_NUM_JOBS: ${{ runner.os != 'macOS' && '2' || '' }}
+      - uses: julia-actions/julia-processcoverage@v1
+        if: inputs.coverage && matrix.version != '1.10' && runner.os == 'Linux'
+      - uses: codecov/codecov-action@v7
+        if: inputs.coverage && matrix.version != '1.10' && runner.os == 'Linux'
+        with:
+          files: lcov.info
+          token: ${{ secrets.CODECOV_TOKEN }}
+      # Saves only on pushes to the caller's main branch
+      - uses: CliMA/ClimaAtmos.jl/.github/actions/julia-depot-save@e2f46334529328d760d76eee5dcc6ef40a959084
+        if: ${{ inputs.save-cache && !cancelled() && runner.os != 'macOS' }}
+        with:
+          key: ${{ steps.depot.outputs.key }}
+          cache-hit: ${{ steps.depot.outputs.cache-hit }}
+          artifacts: false

@@ -15,61 +15,21 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    name: ci ${{ matrix.version }} - ${{ matrix.os }} - ${{ matrix.test_group }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        version:
-          - '1.10'
-          - '1.13'
-        test_group:
-          - 'core'
-          - 'simulations'
-        os:
-          - ubuntu-latest
-          - windows-latest
-          # There is a concurrency limit for MacOS runners across the
-          # entire organization.
-          # (see https://docs.github.com/en/actions/reference/limits#job-concurrency-limits-for-github-hosted-runners)
-          # To help with this, MacOS runners are only run when PRs are merged
-          # into the main branch.
-          - ${{ github.event_name == 'push' && 'macos-latest' || '' }}
-        exclude:
-          - os: ''
-    steps:
-      - uses: actions/checkout@v7
-      - uses: julia-actions/setup-julia@v3
-        with:
-          version: ${{ matrix.version }}
-      # One depot per Julia version and OS, shared by the test groups, which
-      # have the same dependencies. Do not cache on macOS, whose jobs run only
-      # on main.
-      - id: depot
-        if: runner.os != 'macOS'
-        uses: CliMA/ClimaAtmos.jl/.github/actions/julia-depot-restore@e2f46334529328d760d76eee5dcc6ef40a959084
-        with:
-          prefix: ci-julia${{ matrix.version }}-${{ runner.os }}
-          hash: ${{ hashFiles('Project.toml', 'test/Project.toml') }}
-          artifacts: false
-      - uses: julia-actions/julia-buildpkg@v1
-      - uses: julia-actions/julia-runtest@v1
-        env:
-          CLIMALAND_TEST_GROUP: ${{ matrix.test_group }}
-          # Limit the tests to two workers so they do not run out of memory.
-          # macOS already uses a single worker.
-          PTR_NUM_JOBS: ${{ runner.os != 'macOS' && '2' || '' }}
-      - uses: julia-actions/julia-processcoverage@v1
-        with:
-          file: lcov.info
-      - uses: codecov/codecov-action@v7
-        with:
-          file: lcov.info
-          token: ${{secrets.CODECOV_TOKEN}}
-      - uses: CliMA/ClimaAtmos.jl/.github/actions/julia-depot-save@e2f46334529328d760d76eee5dcc6ef40a959084
-        if: ${{ !cancelled() && runner.os != 'macOS' }}
-        with:
-          key: ${{ steps.depot.outputs.key }}
-          cache-hit: ${{ steps.depot.outputs.cache-hit }}
-          artifacts: false
+  # The test-group list lives in test-groups.yml, which upstream packages also
+  # call to run these tests in their downstream tests
+  ci:
+    uses: ./.github/workflows/test-groups.yml
+    with:
+      julia-versions: '["1.10", "1.13"]'
+      # There is a concurrency limit for MacOS runners across the entire
+      # organization, so MacOS runners only run when PRs are merged into main.
+      # (see https://docs.github.com/en/actions/reference/limits#job-concurrency-limits-for-github-hosted-runners)
+      os: >-
+        ${{ github.event_name == 'push'
+        && '["ubuntu-latest", "windows-latest", "macos-latest"]'
+        || '["ubuntu-latest", "windows-latest"]' }}
+      develop-caller: false
+      coverage: true
+      save-cache: true
+    secrets:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
