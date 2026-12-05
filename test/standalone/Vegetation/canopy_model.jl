@@ -193,8 +193,20 @@ import ClimaParams
         )
         @test Vcmax25_canopy isa ClimaCore.Fields.Field
         @test all(x -> x >= 0, parent(Vcmax25_canopy))
-        # check that this is updated correctly:
-        # @test p.canopy.autotrophic_respiration.Ra ==
+        # Ra is maintenance respiration plus growth respiration from GPP
+        ar_params = canopy.autotrophic_respiration.parameters
+        area_index = p.canopy.biomass.area_index
+        GPP = Canopy.get_GPP(p, canopy.photosynthesis)
+        Rd_canopy =
+            Base.materialize(Canopy.get_Rd_canopy(p, canopy.photosynthesis))
+        f_T = ar_params.Q10^((FT(289) - ar_params.T_ref) / FT(10))
+        Rpm = @. Rd_canopy +
+           f_T *
+           ar_params.Rd_ref *
+           (area_index.root + ar_params.μs * area_index.stem)
+        @test all(parent(GPP) .> parent(Rpm))
+        @test parent(p.canopy.autotrophic_respiration.Ra) ≈
+              parent(@. Rpm + ar_params.Rel * (GPP - Rpm))
         exp_tendency!(dY, Y, p, t0)
         turb_fluxes_copy = copy(p.canopy.turbulent_fluxes)
         ClimaLand.turbulent_fluxes!(turb_fluxes_copy, atmos, canopy, Y, p, t0)
