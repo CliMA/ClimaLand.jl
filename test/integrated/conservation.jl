@@ -39,15 +39,32 @@ atmos, radiation = ClimaLand.prescribed_forcing_era5(
 );
 forcing = (; atmos, radiation);
 
-@testset "No lake LandModel" begin
+@testset "No lake LandModel, $(nameof(typeof(runoff)))" for runoff in (
+    Soil.Runoff.TOPMODELRunoff(
+        toml_dict;
+        f_max = Soil.topmodel_fmax(surface_space, FT),
+    ),
+    Soil.Runoff.SurfaceRunoff(),
+    Soil.Runoff.NoRunoff(),
+)
     LAI = TimeVaryingInput((t) -> 1.0 * float(t)/450.0)
+    prognostic_land_components = (:canopy, :snow, :soil)
+    soil = Soil.EnergyHydrology{FT}(
+        domain,
+        forcing,
+        toml_dict;
+        prognostic_land_components,
+        additional_sources = (ClimaLand.RootExtraction{FT}(),),
+        runoff,
+    )
     land = LandModel{FT}(
         forcing,
         LAI,
         toml_dict,
         domain,
         450.0;
-        prognostic_land_components = (:canopy, :snow, :soil),
+        prognostic_land_components,
+        soil,
         conservation = true,
     )
 
