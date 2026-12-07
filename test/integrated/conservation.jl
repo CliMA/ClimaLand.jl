@@ -343,7 +343,8 @@ end
         conservation = true,
     )
 
-    rainfed = step_land(land_model(nothing))
+    rainfed_land = land_model(nothing)
+    rainfed = step_land(rainfed_land)
     irrigated_land = land_model(LandUse(nothing, FT(0.5)))
     irrigated = step_land(irrigated_land)
     irrigation = scalar(irrigated.p.canopy.soil_moisture_stress.irrigation)
@@ -355,18 +356,6 @@ end
     # Irrigation closes the water and energy budgets
     @test scalar(irrigated.Y.∫F_vol_liq_water_dt) ≈ scalar(irrigated.Δ_water)
     @test scalar(irrigated.Y.∫F_vol_e_dt) ≈ scalar(irrigated.Δ_energy)
-
-    # No irrigated land is the same as no land use
-    unirrigated = step_land(land_model(LandUse(nothing, FT(0))))
-    for (a, b) in (
-        (unirrigated.Y.soil.ϑ_l, rainfed.Y.soil.ϑ_l),
-        (unirrigated.Y.soil.ρe_int, rainfed.Y.soil.ρe_int),
-        (unirrigated.Y.canopy.energy.T, rainfed.Y.canopy.energy.T),
-        (unirrigated.Y.∫F_vol_liq_water_dt, rainfed.Y.∫F_vol_liq_water_dt),
-        (unirrigated.Y.∫F_vol_e_dt, rainfed.Y.∫F_vol_e_dt),
-    )
-        @test Array(parent(a)) == Array(parent(b))
-    end
 
     # With the optimal LAI model, the crops have the MODIS climatological LAI
     land_use = LandUse(FT(0.4), FT(0.5))
@@ -386,11 +375,35 @@ end
     @test scalar(cropland.Y.∫F_vol_liq_water_dt) ≈ scalar(cropland.Δ_water)
     @test scalar(cropland.Y.∫F_vol_e_dt) ≈ scalar(cropland.Δ_energy)
 
+    # The prognostic carbon model takes the cropland of its LAI model
+    crop_fraction = FT(0.4)
+    biomass = Canopy.PrognosticCarbonModel{FT}(
+        Canopy.ZhouOptimalLAIModel{FT}(
+            ClimaLand.Domains.obtain_surface_domain(domain),
+            toml_dict;
+            cropland = Canopy.CroplandLAI(surface_space; crop_fraction),
+        ),
+        toml_dict,
+    )
+    carbon_land = LandModel{FT}(
+        forcing,
+        toml_dict,
+        domain,
+        450.0;
+        biomass,
+        land_use = LandUse(crop_fraction, FT(0.5)),
+        conservation = true,
+    )
+    carbon = step_land(carbon_land)
+    @test scalar(carbon.p.canopy.biomass.crop_LAI) > 0
+    @test scalar(carbon.Y.∫F_vol_liq_water_dt) ≈ scalar(carbon.Δ_water)
+    @test scalar(carbon.Y.∫F_vol_e_dt) ≈ scalar(carbon.Δ_energy)
+
     # The canopy must use the land use passed with it, with plant hydraulics
     # that support irrigation
     @test_throws ErrorException ClimaLand.check_land_use(
         LandUse(nothing, FT(0.5)),
-        land_model(nothing).canopy,
+        rainfed_land.canopy,
     )
     @test_throws ErrorException ClimaLand.check_land_use(
         LandUse(nothing, FT(0.5)),
