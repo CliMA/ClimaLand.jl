@@ -205,14 +205,31 @@ end
     check_all_diagnostics(model, Y, p, t0)
 end
 
-@testset "LandModel diagnostics compute, FT = $FT" begin
+@testset "LandModel diagnostics with $(nameof(typeof(runoff)))" for runoff in (
+    Soil.Runoff.TOPMODELRunoff(
+        toml_dict;
+        f_max = Soil.topmodel_fmax(domain.space.surface, FT),
+    ),
+    Soil.Runoff.SurfaceRunoff(),
+    Soil.Runoff.NoRunoff(),
+)
+    prognostic_land_components = (:canopy, :snow, :soil, :soilco2)
+    soil = Soil.EnergyHydrology{FT}(
+        domain,
+        forcing,
+        toml_dict;
+        prognostic_land_components,
+        additional_sources = (ClimaLand.RootExtraction{FT}(),),
+        runoff,
+    )
     model = ClimaLand.LandModel{FT}(
         forcing,
         LAI,
         toml_dict,
         domain,
         dt;
-        prognostic_land_components = (:canopy, :snow, :soil, :soilco2),
+        prognostic_land_components,
+        soil,
     )
     set_ic! =
         ClimaLand.Simulations.make_set_initial_state_from_atmos_and_parameters(
@@ -221,6 +238,7 @@ end
     Y, p = initialize_with(set_ic!, model, t0)
     names = check_all_diagnostics(model, Y, p, t0)
     @test "nee" in names
+    @test "twsa" in names
     @test !("slit" in names)
 end
 

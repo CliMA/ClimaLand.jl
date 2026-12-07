@@ -457,6 +457,17 @@ based on the type of runoff model being used.
 get_subsurface_runoff(runoff_model::AbstractRunoffModel, Y, p) = nothing
 get_subsurface_runoff(runoff_model::TOPMODELRunoff, Y, p) = p.soil.R_ss
 
+"""
+    get_total_runoff(runoff_model, Y, p)
+
+Return the total (surface plus subsurface) soil runoff (m/s) as a lazy
+broadcast, which is zero for a runoff model without runoff.
+"""
+function get_total_runoff(runoff_model::AbstractRunoffModel, Y, p)
+    surface = something(get_surface_runoff(runoff_model, Y, p), 0)
+    subsurface = something(get_subsurface_runoff(runoff_model, Y, p), 0)
+    return @. lazy(surface + subsurface)
+end
 
 """
     get_saturated_height(runoff_model, Y, p)

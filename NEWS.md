@@ -2,6 +2,11 @@ ClimaLand.jl Release Notes
 ========================
 main
 ----
+- ![][badge-✨feature] Add `Soil.Runoff.get_total_runoff`, which returns the total (surface
+  plus subsurface) soil runoff as a lazy broadcast. The `tr` and `twsa` diagnostics and the
+  `LandModel` water budget (`conservation = true`) use it, so `twsa` also works with
+  `SurfaceRunoff` and `NoRunoff`, and `conservation = true` also works with `NoRunoff`.
+  PR [#1991](https://github.com/CliMA/ClimaLand.jl/pull/1991)
 - ![][badge-✨feature] Diagnostic `wtd`, the depth to the water table,
   and a water table leaderboard against
   Fan et al. (2017), from the new artifact `fan2017_water_table_depth_1degree`.

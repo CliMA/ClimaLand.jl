@@ -990,8 +990,11 @@ function make_exp_tendency(land::LandModel)
         end
         if land.conservation
             FT = FTfromY(Y)
-            subsurface_runoff =
-                :R_ss ∈ propertynames(p.soil) ? p.soil.R_ss : FT(0)
+            runoff = Soil.Runoff.get_total_runoff(
+                land.soil.boundary_conditions.top.runoff,
+                Y,
+                p,
+            )
             lai_prev = p.canopy.biomass.lai_prev
             lai_tendency = p.lai_tendency
             # Estimate the time derivative dLAI/dt using Euler/backward difference
@@ -1010,7 +1013,7 @@ function make_exp_tendency(land::LandModel)
             @. dY.∫F_vol_liq_water_dt = -(
                 p.drivers.P_snow +
                 p.drivers.P_liq +
-                p.soil.R_s +
+                runoff +
                 p.snow.turbulent_fluxes.vapor_flux *
                 p.snow.snow_cover_fraction +
                 p.bare_soil_fraction * (
@@ -1018,7 +1021,7 @@ function make_exp_tendency(land::LandModel)
                     p.soil.turbulent_fluxes.vapor_flux_ice
                 ) +
                 p.canopy.turbulent_fluxes.vapor_flux -
-                p.soil.bottom_bc.water + subsurface_runoff
+                p.soil.bottom_bc.water
             )
             @. dY.∫F_vol_liq_water_dt += lai_contribution
             atmos = land.snow.boundary_conditions.atmos
