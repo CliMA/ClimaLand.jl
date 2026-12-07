@@ -96,13 +96,18 @@ function setup_model(
     forcing = (; atmos, radiation)
 
     prognostic_land_components = (:canopy, :lake, :snow, :soil, :soilco2)
+    land_use = LandUse(surface_space)
     if prognostic_lai
         # The LandModel constructor uses the prognostic LAI model if no
         # prescribed LAI is passed; the carbon pools wrap it.
         biomass = ClimaLand.Canopy.PrognosticCarbonModel{FT}(
             ClimaLand.Canopy.ZhouOptimalLAIModel{FT}(
                 ClimaLand.Domains.obtain_surface_domain(domain),
-                toml_dict,
+                toml_dict;
+                cropland = ClimaLand.Canopy.CroplandLAI(
+                    surface_space;
+                    land_use.crop_fraction,
+                ),
             ),
             toml_dict,
         )
@@ -113,6 +118,7 @@ function setup_model(
             Δt;
             prognostic_land_components,
             biomass,
+            land_use,
             conservation,
         )
     else
@@ -129,6 +135,7 @@ function setup_model(
             domain,
             Δt;
             prognostic_land_components,
+            land_use,
             conservation,
         )
     end
