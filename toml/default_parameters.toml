@@ -1,8 +1,8 @@
 # Moisture stress models
 [moisture_stress_c]
-value = 0.759
+value = 0.985132
 type = "float"
-description = "unitless. Calibrated against ERA5 surface fluxes and GOSIF GPP."
+description = "unitless. Calibrated against ERA5 surface fluxes and GOSIF GPP, then retuned for drivers updated every step (#2003)."
 tag = "SoilMoistureStress"
 
 [wilting_potential]
@@ -93,9 +93,9 @@ description = "The constant root area index (RAI; m2/m2)"
 tag = "PrescribedAreaIndices"
 
 ["SAI_coeff_tree"]
-value = 0.26
+value = 0.337136
 type = "float"
-description = "The stem area index (SAI; m2/m2) per unit of the per-pixel maximum LAI of trees; weighted with SAI_coeff_grass by the tree share. With the CLM tree share and the MODIS maximum LAI, the land mean of the SAI equals that of SAI_coeff = 0.158 calibrated against ERA5 surface fluxes and GOSIF GPP, with grasses (no wood) at 0.05."
+description = "The stem area index (SAI; m2/m2) per unit of the per-pixel maximum LAI of trees; weighted with SAI_coeff_grass by the tree share. Derived from SAI_coeff = 0.158 calibrated against ERA5 surface fluxes and GOSIF GPP (the same land mean of the SAI with the CLM tree share and the MODIS maximum LAI, grasses at 0.05), then retuned for drivers updated every step (#2003)."
 tag = "PrescribedAreaIndices"
 
 ["SAI_coeff_grass"]

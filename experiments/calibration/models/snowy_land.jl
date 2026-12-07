@@ -14,7 +14,7 @@
 # Timestepper: ARS111
 # Fixed number of iterations: 3
 # Jacobian update: every new Newton iteration
-# Atmos forcing update: every 3 hours
+# Atmos forcing update: every timestep
 
 function setup_model(
     ::Type{FT},

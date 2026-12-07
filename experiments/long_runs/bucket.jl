@@ -9,7 +9,7 @@
 # Simulation duration: 365 d
 # Timestep: 3600 s
 # Timestepper: RK4
-# Atmos forcing update: every 3 hours
+# Atmos forcing update: every timestep
 import ClimaComms
 using ClimaCore
 ClimaComms.@import_required_backends

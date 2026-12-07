@@ -11,7 +11,7 @@
 # Timestepper: ARS111
 # Fixed number of iterations: 3
 # Jacobian update: every Newton iteration
-# forcing update: every 3 hours
+# forcing update: every timestep
 # No user callbacks or diagnostics
 # See "benchmark_utils.jl" for details on what is benchmarked
 

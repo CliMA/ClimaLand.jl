@@ -290,7 +290,7 @@ The stem and root area indices per unit of $\text{LAI}_{\max}$, shared with the 
 
 | Parameter | Symbol | Name in TOML | Unit | Default |
 | :--- | :---: | :--- | :---: | :---: |
-| Stem area index of trees per unit of $\text{LAI}_{\max}$ | $s_{\mathrm{tree}}$ | `SAI_coeff_tree` | - | 0.26 |
+| Stem area index of trees per unit of $\text{LAI}_{\max}$ | $s_{\mathrm{tree}}$ | `SAI_coeff_tree` | - | 0.337 |
 | Stem area index of grasses per unit of $\text{LAI}_{\max}$ | $s_{\mathrm{grass}}$ | `SAI_coeff_grass` | - | 0.05 |
 | Root area index of trees per unit of $\text{LAI}_{\max}$ | $r_{\mathrm{tree}}$ | `RAI_coeff_tree` | - | 0.11 |
 | Root area index of grasses per unit of $\text{LAI}_{\max}$ | $r_{\mathrm{grass}}$ | `RAI_coeff_grass` | - | 0.34 |

@@ -124,9 +124,10 @@ update_radiation!(p, t0);
 # During a simulation, the drivers are updated in place in `p.drivers`
 # via a "callback", which is a function which is called a specified times or when
 # certain criteria are met during a simulation.
-# In general, then, we don't update drivers every timestep, but less frequently.
-# For example, the simulation timestep may be 10 minutes, but we may only update
-# the drivers every three hours:
+# `LandSimulation` updates the drivers every timestep by default. A longer interval
+# saves little time and holds the drivers constant between updates, which makes fast
+# variables such as the canopy temperature jump at each update. To update the drivers
+# every three hours, for example:
 updatefunc = update_radiation!;
 cb = ClimaLand.DriverUpdateCallback(updatefunc, 3600.0 * 3, t0);
 

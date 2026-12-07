@@ -95,7 +95,7 @@ end
             ClimaLand.ReportCallback(div((tf - t0), 10), t0),
         ),
         diagnostics = ClimaLand.default_diagnostics(model, t0, outdir),
-        updateat = ITime(3600 * 3),
+        updateat = Δt,
         solver_kwargs = (;),
     )
 
@@ -106,7 +106,8 @@ are set using `set_ic!`, and driver and diagnostic callbacks are created.
 If running with a `PrescribedAtmsophere`, the initial cache is set using `make_set_initial_cache(model)`;
 when running with a `CoupledAtmosphere`, the cache is expected to be initialized by the coupler.
 If `updateat` is a vector, the drivers will be updated at those times; if it is a single time,
-the drivers will be updated at that interval.
+the drivers will be updated at that interval. By default they are updated every step; with a longer
+interval, they are held constant between updates.
 
 The order the callbacks are called while stepping the simulation is:
 1. user_callbacks
@@ -144,7 +145,7 @@ function LandSimulation(
         ClimaLand.ReportCallback(div((tf - t0), 10), t0),
     ),
     diagnostics = ClimaLand.default_diagnostics(model, t0, outdir),
-    updateat = ITime(3600 * 3),
+    updateat = Δt,
     solver_kwargs = (;),
 )
 
@@ -206,7 +207,7 @@ function LandSimulation(
         ClimaLand.DriverUpdateCallback(updatefunc, updateat, t0; dt = Δt)
     model_callbacks = ClimaLand.get_model_callbacks(model; t0, Δt)# everything else you need should be in the model!
 
-    required_callbacks = (driver_cb, model_callbacks...) # TBD: can we update each step?
+    required_callbacks = (driver_cb, model_callbacks...)
 
     diagnostics = isnothing(diagnostics) ? () : diagnostics
     diagnostic_handler =

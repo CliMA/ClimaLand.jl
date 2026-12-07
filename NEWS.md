@@ -2,6 +2,13 @@ ClimaLand.jl Release Notes
 ========================
 main
 ----
+- ![][badge-🐛bugfix] `LandSimulation` updates the drivers every step by default
+  (`updateat = Δt`) instead of every 3 hours. The global ERA5 forcing is hourly, and the
+  3-hour hold skipped two of every three hours and made the canopy temperature jump at the
+  updates (by up to 11.5 K at six towers in July 2008). On GPU, per-step updates cost no
+  measurable run time. They raise the global GPP by about 4%, so `moisture_stress_c`
+  (0.759 → 0.985) and `SAI_coeff_tree` (0.26 → 0.337) are retuned.
+  Issue [#2003](https://github.com/CliMA/ClimaLand.jl/issues/2003)
 - ![][badge-✨feature] Diagnostic `wtd`, the depth to the water table,
   and a water table leaderboard against
   Fan et al. (2017), from the new artifact `fan2017_water_table_depth_1degree`.

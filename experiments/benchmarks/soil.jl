@@ -6,7 +6,7 @@
 # Timestepper: ARS111
 # Fixed number of iterations: 3
 # Jacobian update: every new Newton iteration
-# Atmos forcing update: every 3 hours
+# Atmos forcing update: every timestep
 # No user callbacks or diagnostics
 
 # See "benchmark_utils.jl" for details on what is benchmarked
