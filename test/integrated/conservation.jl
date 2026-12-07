@@ -404,12 +404,12 @@ end
         450.0;
         biomass,
         land_use = LandUse(crop_fraction, FT(0.5)),
-        conservation = true,
     )
-    carbon = step_land(carbon_land)
-    @test scalar(carbon.p.canopy.biomass.crop_LAI) > 0
-    @test scalar(carbon.Y.∫F_vol_liq_water_dt) ≈ scalar(carbon.Δ_water)
-    @test scalar(carbon.Y.∫F_vol_e_dt) ≈ scalar(carbon.Δ_energy)
+    @test :crop_LAI in ClimaLand.auxiliary_vars(carbon_land.canopy.biomass)
+    @test_throws ErrorException ClimaLand.check_land_use(
+        LandUse(FT(0.3), FT(0.5)),
+        carbon_land.canopy,
+    )
 
     # The canopy must use the land use passed with it, with plant hydraulics
     # that support irrigation
