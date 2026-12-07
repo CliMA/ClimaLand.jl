@@ -109,7 +109,8 @@ end
     toml_dict::CP.ParamDict;
     c::FT = toml_dict["moisture_stress_c"],
     ψ_wilt::FT = toml_dict["wilting_potential"],
-    soil_params
+    soil_params,
+    irrigated_fraction = nothing,
 ) where {FT <: AbstractFloat}
 
 Create a `PiecewiseMoistureStressModel` whose thresholds are computed from
@@ -131,6 +132,9 @@ not accept these thresholds, and require them to be computed from the
 parameters of their soil model. The entries may be ClimaCore fields or
 floats, but must be consistently one or the other.
 
+The `irrigated_fraction` of the land (a scalar or Field, e.g. `clm_irrigated_fraction`)
+is unstressed, and `nothing` (the default) means no irrigation.
+
 Note that unlike other Canopy components, this model is defined on the subsurface domain.
 """
 function PiecewiseMoistureStressModel{FT}(
@@ -142,6 +146,7 @@ function PiecewiseMoistureStressModel{FT}(
         domain.space.subsurface,
         FT,
     ),
+    irrigated_fraction = nothing,
 ) where {FT <: AbstractFloat}
     if c <= 0
         throw(
@@ -155,7 +160,13 @@ function PiecewiseMoistureStressModel{FT}(
         copy(soil_params.ν), copy(soil_params.θ_r)
     end
 
-    return PiecewiseMoistureStressModel{FT}(; θ_high, θ_low, c, ψ_wilt)
+    return PiecewiseMoistureStressModel{FT}(;
+        θ_high,
+        θ_low,
+        c,
+        ψ_wilt,
+        irrigated_fraction,
+    )
 end
 
 """
@@ -465,6 +476,7 @@ end
         rooting_depth = clm_rooting_depth(domain.space.surface),
         height = clm_canopy_height(domain.space.surface),
         tree_share = ClimateTreeShare(),
+        cropland = nothing,
     ) where {FT <: AbstractFloat}
 
 Creates a ZhouOptimalLAIModel (optimal LAI based on Zhou et al. 2025) on the provided domain,
@@ -490,6 +502,8 @@ mirrored into `p.canopy.biomass.area_index.leaf`.
   leaves; by default computed from the simulated climate (`ClimateTreeShare()`), or
   prescribed, e.g. from the natural vegetation of the CLM surface data
   (`clm_tree_share(domain.space.surface)`)
+- `cropland`: `nothing` (the default), or a `CroplandLAI`, e.g.
+  `CroplandLAI(domain.space.surface)`, whose crops cover part of the land
 
 # Example
 ```julia
@@ -509,6 +523,7 @@ function ZhouOptimalLAIModel{FT}(
     rooting_depth = clm_rooting_depth(domain.space.surface),
     height = clm_canopy_height(domain.space.surface),
     tree_share = ClimateTreeShare(),
+    cropland = nothing,
 ) where {FT <: AbstractFloat}
     parameters = OptimalLAIParameters{FT}(toml_dict)
     return ZhouOptimalLAIModel{FT}(
@@ -518,6 +533,7 @@ function ZhouOptimalLAIModel{FT}(
         rooting_depth,
         height,
         tree_share,
+        cropland,
     )
 end
 

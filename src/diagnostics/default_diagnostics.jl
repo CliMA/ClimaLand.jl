@@ -464,6 +464,14 @@ end
 function add_diagnostics!(
     diagnostics,
     model::CanopyModel,
+    subcomponent::IrrigatedMoistureStressModel,
+)
+    append!(diagnostics, ["irr"])
+    return nothing
+end
+function add_diagnostics!(
+    diagnostics,
+    model::CanopyModel,
     subcomponent::ClimaLand.PrescribedAtmosphere,
 )
     append!(diagnostics, ["ws"])
@@ -592,6 +600,8 @@ function get_possible_diagnostics(model::CanopyModel)
     add_diagnostics!(diagnostics, model, model.boundary_conditions.atmos)
     # Add conditional diagnostics based on biomass model type
     add_diagnostics!(diagnostics, model, model.biomass)
+    # Add conditional diagnostics based on soil moisture stress model type
+    add_diagnostics!(diagnostics, model, model.soil_moisture_stress)
     return diagnostics
 end
 function get_possible_diagnostics(model::SnowModel)

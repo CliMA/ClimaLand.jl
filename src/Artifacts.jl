@@ -331,6 +331,22 @@ function clm_crop_fraction_path(; context = nothing)
 end
 
 """
+    clm_irrigated_fraction_path(; context = nothing)
+
+Return the path to the fraction of the land under irrigated crops in the CLM5 surface
+data for the year 2000 (0.9°×1.25°), NaN over ocean: the crop land unit times the share
+of its irrigated crop type. Made by `land_use_maps/make_clm_irrigated_fraction.jl` and
+kept in the repository until it joins the `optimal_lai_state_and_clm_maps` artifact.
+"""
+function clm_irrigated_fraction_path(; context = nothing)
+    return joinpath(
+        pkgdir(@__MODULE__),
+        "land_use_maps",
+        "clm_irrigated_fraction.nc",
+    )
+end
+
+"""
     xusaatchi_woody_carbon_path(; context = nothing)
 
 Return the path to the 2000-2019 mean carbon of the live woody vegetation, above and

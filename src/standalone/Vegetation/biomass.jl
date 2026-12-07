@@ -13,6 +13,7 @@ export prescribed_lai_era5,
     PrescribedAreaIndices,
     update_plant_area_indices!,
     ZhouOptimalLAIModel,
+    CroplandLAI,
     PrognosticCarbonParameters,
     PrognosticCarbonModel,
     mask_biomass!
@@ -435,6 +436,43 @@ the area index per unit of maximum LAI weighted between that of trees and grasse
 area_index_from_max_lai(max_LAI, tree_share, factors::AreaIndexFromMaxLAI) =
     (tree_share * factors.tree + (1 - tree_share) * factors.grass) * max_LAI
 
+"""
+    CroplandLAI{F, L, M}
+
+The leaf area of cropland for a `ZhouOptimalLAIModel`, which sowing and harvest set
+rather than optimality: the fraction of the land under crops, `crop_fraction`
+(unitless, a scalar or Field), the leaf area index of the crops, `LAI` (m^2 m^-2, a
+TimeVaryingInput), and its seasonal maximum, `max_LAI` (m^2 m^-2, a scalar or Field),
+which sets the stem and root area indices of the crops.
+"""
+struct CroplandLAI{F, L <: AbstractTimeVaryingInput, M}
+    "Fraction of the land under crops (unitless)"
+    crop_fraction::F
+    "Leaf area index of the crops (m^2 m^-2)"
+    LAI::L
+    "Seasonal maximum of the leaf area index of the crops (m^2 m^-2)"
+    max_LAI::M
+end
+
+"""
+    CroplandLAI(
+        surface_space;
+        crop_fraction = clm_crop_fraction(surface_space),
+        LAI = prescribed_climatological_lai_modis(surface_space),
+        max_LAI = modis_max_lai(surface_space),
+    )
+
+Cropland with, by default, the crop fraction of the CLM5 surface data for the year 2000
+and the MODIS climatological LAI and its maximum, so that the crop cycle repeats every
+year.
+"""
+CroplandLAI(
+    surface_space;
+    crop_fraction = clm_crop_fraction(surface_space),
+    LAI = prescribed_climatological_lai_modis(surface_space),
+    max_LAI = modis_max_lai(surface_space),
+) = CroplandLAI(crop_fraction, LAI, max_LAI)
+
 #####################################################################
 # ZhouOptimalLAIModel - Optimal LAI model based on Zhou et al. (2025)
 #####################################################################
@@ -459,6 +497,9 @@ water constraints. LAI is prognostic, in `Y.canopy.biomass.LAI`, and is mirrored
 - `tree_share`: Tree share of the vegetation (dimensionless), which sets the unit cost of
   leaves (`leaf_cost`): prescribed (scalar or Field), or `ClimateTreeShare()` to
   compute it from the simulated climate (`climate_tree_share`)
+- `cropland`: `nothing`, or a `CroplandLAI` whose crops cover part of the land; the area
+  indices are then those of the crops and of the natural vegetation, weighted by the
+  crop fraction (`set_cropland_area_indices!`)
 
 # References
 Zhou et al. (2025) "A General Model for the Seasonal to Decadal Dynamics of Leaf Area"
@@ -472,6 +513,7 @@ struct ZhouOptimalLAIModel{
     RDTH <: Union{FT, ClimaCore.Fields.Field},
     HTH <: Union{FT, ClimaCore.Fields.Field},
     TSH <: Union{FT, ClimaCore.Fields.Field, ClimateTreeShare},
+    CL <: Union{Nothing, CroplandLAI},
     T,
 } <: AbstractBiomassModel{FT}
     "Required parameters for the optimal LAI model"
@@ -486,6 +528,8 @@ struct ZhouOptimalLAIModel{
     height::HTH
     "Tree share of the vegetation (dimensionless): a scalar or Field, or `ClimateTreeShare()`"
     tree_share::TSH
+    "Cropland, a `CroplandLAI`, or `nothing`"
+    cropland::CL
     "Time integrated prognostic vars"
     time_integrated_vars::T
 end
@@ -500,6 +544,7 @@ Base.eltype(::ZhouOptimalLAIModel{FT}) where {FT} = FT
         rooting_depth,
         height,
         tree_share,
+        cropland = nothing,
     ) where {FT <: AbstractFloat}
 
 Outer constructor for the ZhouOptimalLAIModel struct.
@@ -515,6 +560,7 @@ Outer constructor for the ZhouOptimalLAIModel struct.
 - `tree_share`: Tree share of the vegetation (dimensionless), which weights the unit
   cost of leaves between `z_tree` and `z_grass`; scalar or spatially-varying Field, or
   `ClimateTreeShare()` to compute it from the simulated climate
+- `cropland`: `nothing` (no cropland), or a `CroplandLAI`
 
 Declares the prognostic time integrated variables: the 1-day potential-GPP total
 `A0_daily`, the 1-year totals `A0_annual` and `precip_annual` as `RunningSum`s of
@@ -557,6 +603,7 @@ function ZhouOptimalLAIModel{FT}(
     rooting_depth,
     height,
     tree_share,
+    cropland = nothing,
 ) where {FT <: AbstractFloat}
     seconds_per_day = IP.day(IP.InsolationParameters(FT))
     tau_long_term = parameters.tau_long_term
@@ -676,6 +723,7 @@ function ZhouOptimalLAIModel{FT}(
         typeof(rooting_depth),
         typeof(height),
         typeof(tree_share),
+        typeof(cropland),
         typeof(tiv),
     }(
         parameters,
@@ -684,6 +732,7 @@ function ZhouOptimalLAIModel{FT}(
         rooting_depth,
         height,
         tree_share,
+        cropland,
         tiv,
     )
 end
@@ -709,7 +758,8 @@ Defines the auxiliary variables for the ZhouOptimalLAIModel:
   of `AreaIndexFromMaxLAI`
 
 `GSL`, `vpd_gs`, `f0`, `composition` and `LAI_max` are derived in `update_plant_area_indices!`
-from the trailing totals in `Y`.
+from the trailing totals in `Y`. With cropland, `crop_LAI` is the leaf area index of the
+crops (m^2 m^-2) at the current time.
 """
 ClimaLand.auxiliary_vars(model::ZhouOptimalLAIModel) = (
     :area_index,
@@ -721,6 +771,7 @@ ClimaLand.auxiliary_vars(model::ZhouOptimalLAIModel) = (
     :composition,
     :LAI_max,
     :lai_prev,
+    cropland_vars(model.cropland)...,
 )
 ClimaLand.auxiliary_types(model::ZhouOptimalLAIModel{FT}) where {FT} = (
     NamedTuple{(:root, :stem, :leaf), Tuple{FT, FT, FT}},
@@ -732,8 +783,9 @@ ClimaLand.auxiliary_types(model::ZhouOptimalLAIModel{FT}) where {FT} = (
     NamedTuple{(:tree, :c3_grass, :c4_grass), NTuple{3, FT}},
     FT,
     FT,
+    map(_ -> FT, cropland_vars(model.cropland))...,
 )
-ClimaLand.auxiliary_domain_names(::ZhouOptimalLAIModel) = (
+ClimaLand.auxiliary_domain_names(model::ZhouOptimalLAIModel) = (
     :surface,
     :surface,
     :surface,
@@ -743,7 +795,11 @@ ClimaLand.auxiliary_domain_names(::ZhouOptimalLAIModel) = (
     :surface,
     :surface,
     :surface,
+    map(_ -> :surface, cropland_vars(model.cropland))...,
 )
+
+cropland_vars(::Nothing) = ()
+cropland_vars(::CroplandLAI) = (:crop_LAI,)
 
 ClimaLand.prognostic_vars(m::ZhouOptimalLAIModel) =
     ClimaLand.time_integrated_prognostic_vars(m.time_integrated_vars)
@@ -767,10 +823,11 @@ grass, C4 grass shares) from the C3/C4 competition on the trailing per-pathway
 potential GPP (`A0c3_annual`, `A0c4_annual`) and realized C3 GPP (`GPPc3_annual`), or
 the climate tree share; sets the seasonal maximum LAI `LAI_max`
 (`set_max_leaf_area_index!`); sets the leaf area index used by the rest of the canopy
-from the prognostic `LAI` and the canopy trees retain (`set_leaf_area_index!`),
-clipped below 0.05; and sets SAI and RAI (`set_area_index!`), zeroing SAI where plants
-are absent (`clip_absent_plant_area!`) and all area indices where a lake is present
-(`mask_biomass!`). This runs first in `update_aux`, before radiative transfer and
+from the prognostic `LAI` and the canopy trees retain (`set_leaf_area_index!`), and
+SAI and RAI (`set_area_index!`); with cropland, weights them with those of the crops
+(`set_cropland_area_indices!`); clips the leaf area index below 0.05; and zeroes SAI
+where plants are absent (`clip_absent_plant_area!`) and all area indices where a lake
+is present (`mask_biomass!`). This runs first in `update_aux`, before radiative transfer and
 photosynthesis read the area index and C3 fraction.
 """
 function update_plant_area_indices!(
@@ -800,13 +857,13 @@ function update_plant_area_indices!(
     update_composition!(p, Y, component.tree_share, component, canopy)
     set_max_leaf_area_index!(p, Y, component, canopy)
     set_leaf_area_index!(p, Y, component)
-    # Apply clipping to LAI (same as PrescribedBiomassModel)
-    p.canopy.biomass.area_index.leaf .=
-        clip.(p.canopy.biomass.area_index.leaf, FT(0.05))
     tree = leaf_cost_tree_share(component.tree_share, p)
     (; area_index, LAI_max) = p.canopy.biomass
     set_area_index!(area_index.stem, SAI, LAI_max, tree)
     set_area_index!(area_index.root, RAI, LAI_max, tree)
+    set_cropland_area_indices!(p, t, component, component.cropland)
+    # Apply clipping to LAI (same as PrescribedBiomassModel)
+    area_index.leaf .= clip.(area_index.leaf, FT(0.05))
     clip_absent_plant_area!(area_index)
     mask_biomass!(p, Val(canopy.boundary_conditions.prognostic_land_components))
 end
@@ -941,6 +998,69 @@ function set_leaf_area_index!(p, Y, component::ZhouOptimalLAIModel)
         @. lazy(component.parameters.tree_retention * p.canopy.biomass.LAI_max)
     @. p.canopy.biomass.area_index.leaf =
         LAI + tree * max(retained_LAI - LAI, 0)
+end
+
+"""
+    set_cropland_area_indices!(p, t, component::ZhouOptimalLAIModel, cropland)
+
+With `cropland` (a `CroplandLAI`), sets the area indices in `p.canopy.biomass.area_index`
+to those of the crops and of the natural vegetation, weighted by the crop fraction. The
+crops have the leaf area index `cropland.LAI` at time `t`, stored in
+`p.canopy.biomass.crop_LAI`, and, where the SAI and RAI of `component` follow the
+maximum LAI (`AreaIndexFromMaxLAI`), the stem and root area indices of grasses with the
+maximum LAI `cropland.max_LAI`; prescribed SAI and RAI are left unchanged. Does nothing
+without cropland.
+"""
+set_cropland_area_indices!(p, t, component, ::Nothing) = nothing
+function set_cropland_area_indices!(p, t, component, cropland::CroplandLAI)
+    (; area_index, crop_LAI) = p.canopy.biomass
+    (; crop_fraction, max_LAI) = cropland
+    evaluate!(crop_LAI, cropland.LAI, t)
+    @. crop_LAI = ifelse(isnan(crop_LAI), zero(crop_LAI), crop_LAI)
+    @. area_index.leaf =
+        weight_by_crop_fraction(crop_fraction, crop_LAI, area_index.leaf)
+    set_crop_area_index!(area_index.stem, component.SAI, crop_fraction, max_LAI)
+    set_crop_area_index!(area_index.root, component.RAI, crop_fraction, max_LAI)
+    return nothing
+end
+
+"""
+    weight_by_crop_fraction(crop_fraction, crop, natural)
+
+The average of `crop`, the value of the crops, and `natural`, that of the natural
+vegetation, weighted by the crop fraction `crop_fraction`; `natural` where there are no
+crops.
+"""
+weight_by_crop_fraction(crop_fraction, crop, natural) = ifelse(
+    crop_fraction > 0,
+    crop_fraction * crop + (1 - crop_fraction) * natural,
+    natural,
+)
+
+"""
+    set_crop_area_index!(area_index, value, crop_fraction, max_LAI)
+
+Weights the stem or root area index `area_index` of the natural vegetation with that of
+crops, which are grasses with the maximum LAI `max_LAI`, by the crop fraction, when
+`value` is an `AreaIndexFromMaxLAI`; does nothing for a prescribed area index.
+"""
+set_crop_area_index!(area_index, value, crop_fraction, max_LAI) = nothing
+function set_crop_area_index!(
+    area_index,
+    value::AreaIndexFromMaxLAI,
+    crop_fraction,
+    max_LAI,
+)
+    @. area_index = weight_by_crop_fraction(
+        crop_fraction,
+        area_index_from_max_lai(
+            ifelse(isnan(max_LAI), zero(max_LAI), max_LAI),
+            zero(max_LAI),
+            value,
+        ),
+        area_index,
+    )
+    return nothing
 end
 
 """
@@ -1174,11 +1294,13 @@ function ClimaLand.make_compute_exp_tendency(
             tivs.A0c4_annual.reduction,
         )
         # The tree-cover relation is fitted to annual realized GPP, so the C3
-        # potential is scaled by the realized fAPAR and soil-moisture stress.
+        # potential is scaled by the realized fAPAR and the soil-moisture stress
+        # of the natural (rainfed) vegetation.
+        βm_rainfed = rainfed_moisture_stress(p, canopy.soil_moisture_stress)
         @. dY.canopy.biomass.GPPc3_annual = apply_time_reduction(
             p.canopy.biomass.OptVars.A0_c3 *
             (1 - exp(-parameters.k * Y.canopy.biomass.LAI)) *
-            p.canopy.soil_moisture_stress.βm,
+            βm_rainfed,
             Y.canopy.biomass.GPPc3_annual,
             tivs.GPPc3_annual.reduction,
         )

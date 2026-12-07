@@ -3,7 +3,9 @@ export TuzetMoistureStressModel,
     PiecewiseMoistureStressModel,
     compute_piecewise_moisture_stress,
     compute_tuzet_moisture_stress,
-    update_piecewise_soil_moisture_stress!
+    update_piecewise_soil_moisture_stress!,
+    irrigated_moisture_stress,
+    irrigation_flux
 
 # define an abstract type for all soil moisture stress models
 abstract type AbstractSoilMoistureStressModel{FT} <: AbstractCanopyComponent{FT} end
@@ -105,7 +107,7 @@ function update_soil_moisture_stress!(
 end
 
 """
-    PiecewiseMoistureStressModel{FT,  F <: Union{FT, ClimaCore.Fields.Field}}
+    PiecewiseMoistureStressModel{FT,  F <: Union{FT, ClimaCore.Fields.Field}, I}
     <: AbstractSoilMoistureStressModel{FT}
 
 An implementation of a piecewise moisture stress model, taking the form
@@ -121,10 +123,17 @@ the following ranges:
 
 See Egea et al. (2011) for details.
 Citation: https://doi.org/10.1016/j.agrformet.2011.05.019
+
+With an `irrigated_fraction` f (a scalar or Field, `nothing` without irrigation), the
+irrigated crops are unstressed and the rest of the land is rainfed, so that the stress
+factor is `f + (1 - f) β_rainfed` (`irrigated_moisture_stress`), where `β_rainfed` is
+that of the soil moisture. Irrigation supplies the transpiration the rainfed share of
+the stress factor does not (`irrigation_flux`), and the soil the rest.
 """
 struct PiecewiseMoistureStressModel{
     FT,
     F <: Union{FT, ClimaCore.Fields.Field},
+    I <: Union{Nothing, FT, ClimaCore.Fields.Field},
 } <: AbstractSoilMoistureStressModel{FT}
     """Water content above which stomata are unstressed (m^3 / m^3)"""
     θ_high::F
@@ -134,6 +143,8 @@ struct PiecewiseMoistureStressModel{
     c::FT
     """Wilting point (m)"""
     ψ_wilt::FT
+    """Fraction of the land under irrigated crops (unitless), or `nothing` without irrigation"""
+    irrigated_fraction::I
 end
 
 function PiecewiseMoistureStressModel{FT}(;
@@ -141,19 +152,120 @@ function PiecewiseMoistureStressModel{FT}(;
     θ_low,
     c::FT,
     ψ_wilt::FT,
+    irrigated_fraction = nothing,
 ) where {FT <: AbstractFloat}
-    return PiecewiseMoistureStressModel{FT, typeof(θ_high)}(
+    return PiecewiseMoistureStressModel{
+        FT,
+        typeof(θ_high),
+        typeof(irrigated_fraction),
+    }(
         θ_high,
         θ_low,
         c,
         ψ_wilt,
+        irrigated_fraction,
     )
 end
 
-ClimaLand.auxiliary_vars(model::PiecewiseMoistureStressModel) = (:βm,)
+"""
+    IrrigatedMoistureStressModel
+
+A `PiecewiseMoistureStressModel` with an irrigated fraction.
+"""
+const IrrigatedMoistureStressModel = PiecewiseMoistureStressModel{
+    FT,
+    F,
+    I,
+} where {FT, F, I <: Union{AbstractFloat, ClimaCore.Fields.Field}}
+
+ClimaLand.auxiliary_vars(
+    model::PiecewiseMoistureStressModel{FT, F, Nothing},
+) where {FT, F} = (:βm,)
+ClimaLand.auxiliary_vars(model::IrrigatedMoistureStressModel) =
+    (:βm, :βm_rainfed, :irrigation)
 ClimaLand.auxiliary_types(model::PiecewiseMoistureStressModel{FT}) where {FT} =
-    (FT,)
-ClimaLand.auxiliary_domain_names(::PiecewiseMoistureStressModel) = (:surface,)
+    map(_ -> FT, ClimaLand.auxiliary_vars(model))
+ClimaLand.auxiliary_domain_names(model::PiecewiseMoistureStressModel) =
+    map(_ -> :surface, ClimaLand.auxiliary_vars(model))
+
+"""
+    irrigated_moisture_stress(β_rainfed, irrigated_fraction)
+
+The moisture stress factor (unitless) of land with an irrigated fraction
+`irrigated_fraction` of unstressed crops, the rest rainfed with the stress factor
+`β_rainfed`.
+"""
+irrigated_moisture_stress(β_rainfed, irrigated_fraction) =
+    irrigated_fraction + (1 - irrigated_fraction) * β_rainfed
+
+"""
+    irrigation_flux(transpiration, β_rainfed, βm)
+
+The water irrigation supplies to the transpiration `transpiration` (m s^-1, positive
+upward) of a canopy with the stress factor `βm`: the transpiration in excess of that of
+a rainfed canopy, with the stress factor `β_rainfed`, as transpiration scales with the
+stress factor. It is zero when the canopy takes up water (dew).
+"""
+function irrigation_flux(transpiration, β_rainfed, βm)
+    irrigated_share = ifelse(βm > 0, 1 - β_rainfed / βm, zero(βm))
+    return max(transpiration, zero(transpiration)) * irrigated_share
+end
+
+"""
+    irrigate_moisture_stress!(p, soil_moisture_stress)
+
+With irrigation, keeps the stress factor of the soil moisture in
+`p.canopy.soil_moisture_stress.βm` as that of the rainfed land, `βm_rainfed`, and sets
+`βm` to that of the land with the irrigated fraction (`irrigated_moisture_stress`);
+does nothing otherwise.
+"""
+irrigate_moisture_stress!(p, soil_moisture_stress) = nothing
+function irrigate_moisture_stress!(p, model::IrrigatedMoistureStressModel)
+    sms = p.canopy.soil_moisture_stress
+    @. sms.βm_rainfed = sms.βm
+    @. sms.βm =
+        irrigated_moisture_stress(sms.βm_rainfed, model.irrigated_fraction)
+    return nothing
+end
+
+"""
+    update_irrigation!(p, soil_moisture_stress)
+
+With irrigation, updates the water irrigation supplies to transpiration,
+`p.canopy.soil_moisture_stress.irrigation` (`irrigation_flux`), from the canopy
+transpiration; does nothing otherwise.
+"""
+update_irrigation!(p, soil_moisture_stress) = nothing
+function update_irrigation!(p, model::IrrigatedMoistureStressModel)
+    sms = p.canopy.soil_moisture_stress
+    @. sms.irrigation = irrigation_flux(
+        p.canopy.turbulent_fluxes.vapor_flux,
+        sms.βm_rainfed,
+        sms.βm,
+    )
+    return nothing
+end
+
+"""
+    irrigation(p, soil_moisture_stress)
+
+The water irrigation supplies to transpiration (m s^-1, positive into the land):
+`p.canopy.soil_moisture_stress.irrigation` with irrigation, and zero otherwise.
+"""
+irrigation(p, ::AbstractSoilMoistureStressModel{FT}) where {FT} = zero(FT)
+irrigation(p, ::IrrigatedMoistureStressModel) =
+    p.canopy.soil_moisture_stress.irrigation
+
+"""
+    rainfed_moisture_stress(p, soil_moisture_stress)
+
+The moisture stress factor of the rainfed land: `p.canopy.soil_moisture_stress.βm_rainfed`
+with irrigation, and `p.canopy.soil_moisture_stress.βm` otherwise.
+"""
+rainfed_moisture_stress(p, soil_moisture_stress) =
+    p.canopy.soil_moisture_stress.βm
+rainfed_moisture_stress(p, ::IrrigatedMoistureStressModel) =
+    p.canopy.soil_moisture_stress.βm_rainfed
 
 """
     compute_piecewise_moisture_stress(
@@ -190,7 +302,8 @@ end
 
 This updates the soil moisture stress factor according to the piecewise soil moisture stress model.
 It calls the function `update_piecewise_soil_moisture_stress!`, which has different methods
-for `PrognosticGroundConditions` and `PrescribedGroundConditions`.
+for `PrognosticGroundConditions` and `PrescribedGroundConditions`, and then accounts for
+irrigation (`irrigate_moisture_stress!`).
 """
 function update_soil_moisture_stress!(
     p,
@@ -200,6 +313,7 @@ function update_soil_moisture_stress!(
 )
     ground = canopy.boundary_conditions.ground
     update_piecewise_soil_moisture_stress!(ground, p, Y, model, canopy)
+    irrigate_moisture_stress!(p, model)
 end
 
 """

@@ -87,6 +87,7 @@ struct SoilCanopyModel{
             canopy.soil_moisture_stress,
             soil.parameters,
         )
+        check_irrigation(canopy.hydraulics, canopy.soil_moisture_stress)
 
         return new{FT, MM, SM, VM}(soilco2, soil, canopy)
     end

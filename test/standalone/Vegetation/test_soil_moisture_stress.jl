@@ -142,3 +142,64 @@ for FT in (Float32, Float64)
     end
 
 end
+
+@testset "Irrigated soil moisture stress for FT = $FT" for FT in
+                                                           (Float32, Float64)
+    # Irrigated crops are unstressed, the rest of the land is rainfed
+    @test irrigated_moisture_stress(FT(0.5), FT(0)) == FT(0.5)
+    @test irrigated_moisture_stress(FT(0.5), FT(1)) == FT(1)
+    @test irrigated_moisture_stress(FT(0.5), FT(0.3)) ≈ FT(0.65)
+
+    # The soil supplies the transpiration of a rainfed canopy, irrigation the rest
+    T = FT(4e-8)
+    βm = irrigated_moisture_stress(FT(0.5), FT(0.3))
+    @test T - irrigation_flux(T, FT(0.5), βm) ≈ T * FT(0.5) / βm
+    @test irrigation_flux(T, FT(0.5), FT(0.5)) == 0
+    @test irrigation_flux(T, FT(0), FT(0.3)) == T
+    @test irrigation_flux(-T, FT(0), FT(0.3)) == 0
+    @test irrigation_flux(T, FT(0), FT(0)) == 0
+
+    thresholds = (; θ_high = FT(0.3), θ_low = FT(0.1), c = FT(1))
+    rainfed =
+        PiecewiseMoistureStressModel{FT}(; thresholds..., ψ_wilt = FT(-150))
+    irrigated = PiecewiseMoistureStressModel{FT}(;
+        thresholds...,
+        ψ_wilt = FT(-150),
+        irrigated_fraction = FT(0.3),
+    )
+    @test ClimaLand.auxiliary_vars(rainfed) == (:βm,)
+    @test ClimaLand.auxiliary_vars(irrigated) == (:βm, :βm_rainfed, :irrigation)
+    @test ClimaLand.auxiliary_types(irrigated) == (FT, FT, FT)
+    @test ClimaLand.auxiliary_domain_names(irrigated) ==
+          (:surface, :surface, :surface)
+
+    domain = Point(; z_sfc = FT(0.0), longlat = (FT(-92.2), FT(38.7441)))
+    space = domain.space.surface
+    field(x) = ClimaCore.Fields.zeros(space) .+ x
+    p = (;
+        canopy = (;
+            soil_moisture_stress = (;
+                βm = field(FT(0.5)),
+                βm_rainfed = field(FT(0)),
+                irrigation = field(FT(0)),
+            ),
+            turbulent_fluxes = (; vapor_flux = field(T)),
+        )
+    )
+    scalar(x) = Array(parent(x))[1]
+    sms = p.canopy.soil_moisture_stress
+
+    Canopy.irrigate_moisture_stress!(p, rainfed)
+    Canopy.update_irrigation!(p, rainfed)
+    @test scalar(sms.βm) == FT(0.5)
+    @test Canopy.irrigation(p, rainfed) == 0
+    @test Canopy.rainfed_moisture_stress(p, rainfed) === sms.βm
+
+    Canopy.irrigate_moisture_stress!(p, irrigated)
+    Canopy.update_irrigation!(p, irrigated)
+    @test scalar(sms.βm_rainfed) == FT(0.5)
+    @test scalar(sms.βm) ≈ FT(0.65)
+    @test scalar(sms.irrigation) ≈ irrigation_flux(T, FT(0.5), FT(0.65))
+    @test Canopy.irrigation(p, irrigated) === sms.irrigation
+    @test Canopy.rainfed_moisture_stress(p, irrigated) === sms.βm_rainfed
+end

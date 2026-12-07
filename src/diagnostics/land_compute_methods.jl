@@ -238,6 +238,26 @@ function compute_canopy_transpiration!(
     end
 end
 
+function compute_irrigation!(
+    out,
+    Y,
+    p,
+    t,
+    land_model::Union{CanopyModel, SoilCanopyModel, LandModel},
+)
+    canopy = get_canopy(land_model)
+    # Convert to a mass flux by multiplying by the density of liquid
+    # water
+    if isnothing(out)
+        out = zeros(canopy.domain.space.surface) # Allocates
+        fill!(field_values(out), NaN) # fill with NaNs, even over the ocean
+        @. out = p.canopy.soil_moisture_stress.irrigation * 1000
+        return out
+    else
+        @. out = p.canopy.soil_moisture_stress.irrigation * 1000
+    end
+end
+
 # Canopy - Energy
 @diagnostic_compute "canopy_latent_heat_flux" Union{
     SoilCanopyModel,

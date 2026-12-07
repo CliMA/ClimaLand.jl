@@ -407,3 +407,104 @@ function clm_tree_share(
     @. tree_share = ifelse(isnan(tree_share), zero(tree_share), tree_share)
     return tree_share
 end
+
+"""
+    clm_crop_fraction(
+        surface_space;
+        regridder_type = :InterpolationsRegridder,
+        extrapolation_bc = (
+            Interpolations.Periodic(),
+            Interpolations.Flat(),
+            Interpolations.Flat(),
+        ),
+        interpolation_method = Interpolations.Constant(),
+    )
+
+Read the fraction of the land under crops in the CLM5 surface data for the year 2000
+onto the `surface_space`, zero over ocean.
+"""
+function clm_crop_fraction(
+    surface_space;
+    regridder_type = :InterpolationsRegridder,
+    extrapolation_bc = (
+        Interpolations.Periodic(),
+        Interpolations.Flat(),
+        Interpolations.Flat(),
+    ),
+    interpolation_method = Interpolations.Constant(),
+)
+    path = Artifacts.clm_crop_fraction_path(;
+        context = ClimaComms.context(surface_space),
+    )
+    return land_fraction_map(
+        path,
+        "crop_fraction",
+        surface_space;
+        regridder_type,
+        extrapolation_bc,
+        interpolation_method,
+    )
+end
+
+"""
+    clm_irrigated_fraction(
+        surface_space;
+        regridder_type = :InterpolationsRegridder,
+        extrapolation_bc = (
+            Interpolations.Periodic(),
+            Interpolations.Flat(),
+            Interpolations.Flat(),
+        ),
+        interpolation_method = Interpolations.Constant(),
+    )
+
+Read the fraction of the land under irrigated crops in the CLM5 surface data for the
+year 2000 onto the `surface_space`, zero over ocean.
+"""
+function clm_irrigated_fraction(
+    surface_space;
+    regridder_type = :InterpolationsRegridder,
+    extrapolation_bc = (
+        Interpolations.Periodic(),
+        Interpolations.Flat(),
+        Interpolations.Flat(),
+    ),
+    interpolation_method = Interpolations.Constant(),
+)
+    path = Artifacts.clm_irrigated_fraction_path(;
+        context = ClimaComms.context(surface_space),
+    )
+    return land_fraction_map(
+        path,
+        "irrigated_fraction",
+        surface_space;
+        regridder_type,
+        extrapolation_bc,
+        interpolation_method,
+    )
+end
+
+"""
+    land_fraction_map(path, varname, surface_space; regridder_type, extrapolation_bc, interpolation_method)
+
+Read the fraction `varname` of the land in the file `path` onto the `surface_space`,
+zero where it is NaN.
+"""
+function land_fraction_map(
+    path,
+    varname,
+    surface_space;
+    regridder_type,
+    extrapolation_bc,
+    interpolation_method,
+)
+    fraction = SpaceVaryingInput(
+        path,
+        varname,
+        surface_space;
+        regridder_type,
+        regridder_kwargs = (; extrapolation_bc, interpolation_method),
+    )
+    @. fraction = ifelse(isnan(fraction), zero(fraction), fraction)
+    return fraction
+end

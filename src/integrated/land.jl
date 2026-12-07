@@ -108,6 +108,7 @@ mutable struct LandModel{
             canopy.soil_moisture_stress,
             soil.parameters,
         )
+        check_irrigation(canopy.hydraulics, canopy.soil_moisture_stress)
 
         # LandModel-specific checks
         # Runoff and sublimation are also automatically included in the soil model
@@ -173,6 +174,7 @@ end
             additional_sources = (ClimaLand.RootExtraction{FT}(),),
         ),
         biomass = nothing,
+        land_use = nothing,
         canopy = Canopy.CanopyModel{FT}(
             Domains.obtain_surface_domain(domain),
             (;
@@ -183,7 +185,7 @@ end
             LAI,
             toml_dict;
             prognostic_land_components,
-            soil_moisture_stress = Canopy.PiecewiseMoistureStressModel{FT}(domain, toml_dict; soil_params = (;ν = soil.parameters.ν, θ_r = soil.parameters.θ_r, hydrology_cm = soil.parameters.hydrology_cm)),
+            soil_moisture_stress = Canopy.PiecewiseMoistureStressModel{FT}(domain, toml_dict; soil_params = (;ν = soil.parameters.ν, θ_r = soil.parameters.θ_r, hydrology_cm = soil.parameters.hydrology_cm), irrigated_fraction = land_use_irrigated_fraction(land_use)),
             biomass = isnothing(biomass) ? Canopy.PrescribedBiomassModel{FT}(Domains.obtain_surface_domain(domain), LAI, Canopy.modis_max_lai(Domains.obtain_surface_domain(domain).space.surface), toml_dict) : biomass,
             hydraulics = Canopy.SteadyStateModel{FT}(),
         ),
@@ -238,6 +240,11 @@ A biomass model other than the default `PrescribedBiomassModel`, e.g. a
 the default soilco2 model receives the litter of the canopy carbon pools, which makes its
 soil organic carbon prognostic (`PrognosticSoilOrganicCarbon`).
 
+A `LandUse`, e.g. `LandUse(surface_space)`, passed as `land_use` irrigates the irrigated
+crops of the default soil moisture stress model; the prescribed LAI already includes the
+crops. A `canopy` passed with it must use its irrigated fraction. By default there is no
+land use.
+
 Also by default the additional prognostic variables for tracking conservation are not added.
 """
 function LandModel{FT}(
@@ -259,6 +266,7 @@ function LandModel{FT}(
         additional_sources = (ClimaLand.RootExtraction{FT}(),),
     ),
     biomass = nothing,
+    land_use = nothing,
     canopy = Canopy.CanopyModel{FT}(
         Domains.obtain_surface_domain(domain),
         (;
@@ -277,6 +285,7 @@ function LandModel{FT}(
                 θ_r = soil.parameters.θ_r,
                 hydrology_cm = soil.parameters.hydrology_cm,
             ),
+            irrigated_fraction = land_use_irrigated_fraction(land_use),
         ),
         biomass = isnothing(biomass) ?
                   Canopy.PrescribedBiomassModel{FT}(
@@ -320,6 +329,7 @@ function LandModel{FT}(
     isnothing(biomass) ||
         canopy.biomass === biomass ||
         error("The `canopy` does not use the `biomass` passed with it")
+    check_land_use(land_use, canopy)
     return LandModel{FT}(canopy, snow, soil, soilco2, lake; conservation)
 end
 
@@ -343,6 +353,7 @@ end
             additional_sources = (ClimaLand.RootExtraction{FT}(),),
         ),
         biomass = nothing,
+        land_use = nothing,
         canopy = Canopy.CanopyModel{FT}(
             Domains.obtain_surface_domain(domain),
             (;
@@ -352,8 +363,8 @@ end
             ),
             toml_dict;
             prognostic_land_components,
-            soil_moisture_stress = Canopy.PiecewiseMoistureStressModel{FT}(domain, toml_dict; soil_params = (;ν = soil.parameters.ν, θ_r = soil.parameters.θ_r, hydrology_cm = soil.parameters.hydrology_cm)),
-            biomass = isnothing(biomass) ? Canopy.ZhouOptimalLAIModel{FT}(Domains.obtain_surface_domain(domain), toml_dict) : biomass,
+            soil_moisture_stress = Canopy.PiecewiseMoistureStressModel{FT}(domain, toml_dict; soil_params = (;ν = soil.parameters.ν, θ_r = soil.parameters.θ_r, hydrology_cm = soil.parameters.hydrology_cm), irrigated_fraction = land_use_irrigated_fraction(land_use)),
+            biomass = isnothing(biomass) ? Canopy.ZhouOptimalLAIModel{FT}(Domains.obtain_surface_domain(domain), toml_dict; cropland = land_use_cropland(land_use, Domains.obtain_surface_domain(domain).space.surface)) : biomass,
             hydraulics = Canopy.SteadyStateModel{FT}(),
         ),
         soilco2 = :soilco2 in prognostic_land_components ?
@@ -394,6 +405,12 @@ A different biomass model, e.g. a `ZhouOptimalLAIModel` with a prescribed tree s
 `canopy` passed with it must use that same biomass model. With a `PrognosticCarbonModel`,
 the default soilco2 model receives the litter of the canopy carbon pools.
 
+A `LandUse`, e.g. `LandUse(surface_space)`, passed as `land_use` irrigates the irrigated
+crops of the default soil moisture stress model, and gives the crops of the default
+`ZhouOptimalLAIModel` the MODIS climatological LAI (`Canopy.CroplandLAI`). A `canopy` or
+`biomass` passed with it must use its irrigated and crop fractions. By default there is
+no land use.
+
 See also the constructor `LandModel{FT}(forcing, LAI, toml_dict, domain, Δt; ...)` for
 the version that uses prescribed LAI from a `TimeVaryingInput`.
 
@@ -417,6 +434,7 @@ function LandModel{FT}(
         additional_sources = (ClimaLand.RootExtraction{FT}(),),
     ),
     biomass = nothing,
+    land_use = nothing,
     canopy = Canopy.CanopyModel{FT}(
         Domains.obtain_surface_domain(domain),
         (;
@@ -434,11 +452,16 @@ function LandModel{FT}(
                 θ_r = soil.parameters.θ_r,
                 hydrology_cm = soil.parameters.hydrology_cm,
             ),
+            irrigated_fraction = land_use_irrigated_fraction(land_use),
         ),
         biomass = isnothing(biomass) ?
                   Canopy.ZhouOptimalLAIModel{FT}(
             Domains.obtain_surface_domain(domain),
-            toml_dict,
+            toml_dict;
+            cropland = land_use_cropland(
+                land_use,
+                Domains.obtain_surface_domain(domain).space.surface,
+            ),
         ) : biomass,
         hydraulics = Canopy.SteadyStateModel{FT}(),
     ),
@@ -473,6 +496,7 @@ function LandModel{FT}(
     isnothing(biomass) ||
         canopy.biomass === biomass ||
         error("The `canopy` does not use the `biomass` passed with it")
+    check_land_use(land_use, canopy)
     return LandModel{FT}(canopy, snow, soil, soilco2, lake; conservation)
 end
 
@@ -1024,6 +1048,8 @@ function make_exp_tendency(land::LandModel)
                 p.soil.bottom_bc.water
             )
             @. dY.∫F_vol_liq_water_dt += lai_contribution
+            irrigation = Canopy.irrigation(p, land.canopy.soil_moisture_stress)
+            @. dY.∫F_vol_liq_water_dt += irrigation
             atmos = land.snow.boundary_conditions.atmos
             e_flux_falling_snow = energy_flux_falling_snow(
                 atmos,
@@ -1071,6 +1097,11 @@ function make_exp_tendency(land::LandModel)
                     p.soil.R_n
                 ) - p.canopy.radiative_transfer.SW_n -
                 p.soil.bottom_bc.heat + energy_subsurface_runoff
+            )
+            @. dY.∫F_vol_e_dt += irrigation_energy_flux(
+                irrigation,
+                p.drivers.T,
+                land.soil.parameters.earth_param_set,
             )
             if !(land.lake isa Nothing)
                 @. dY.∫F_vol_e_dt +=

@@ -238,3 +238,166 @@ end
     Δ_energy = p.total_energy .- energy_cache
     @test Array(parent(Y.∫F_vol_e_dt))[1] .≈ Array(parent(Δ_energy))[1]
 end
+
+@testset "Irrigated LandModel" begin
+    # Local noon in July, when the canopy transpires
+    irrigation_start = DateTime(2008, 7, 1, 20)
+    atmos, radiation = ClimaLand.prescribed_forcing_era5(
+        irrigation_start,
+        irrigation_start + Second(450),
+        surface_space,
+        toml_dict,
+        FT;
+        use_lowres_forcing = true,
+        context,
+    )
+    forcing = (; atmos, radiation)
+    t0 = ITime(0, Second(1), irrigation_start)
+    tf = ITime(450, Second(1), irrigation_start)
+
+    function step_land(land)
+        Y, p, cds = initialize(land)
+        set_ic! =
+            ClimaLand.Simulations.make_set_initial_state_from_atmos_and_parameters(
+                land,
+            )
+        set_ic!(Y, p, t0, land)
+        # A soil between the wilting point and field capacity: the canopy is stressed
+        (; θ_high, θ_low) = land.canopy.soil_moisture_stress
+        @. Y.soil.ϑ_l = (θ_high + θ_low) / 2
+        ClimaLand.make_set_initial_cache(land)(p, Y, t0)
+        sfc_cache = p.scratch1 .* 0
+        water_0 = copy(p.total_water)
+        energy_0 = copy(p.total_energy)
+        exp_tendency! = ClimaLand.make_exp_tendency(land)
+        imp_tendency! = ClimaLand.make_compute_imp_tendency(land)
+        update_jacobian! = ClimaLand.make_compute_jacobian(land)
+        jacobian = ClimaLand.initialize_jacobian(Y)
+        T_imp! = ClimaTimeSteppers.ODEFunction(
+            imp_tendency!;
+            jac_prototype = jacobian,
+            Wfact = update_jacobian!,
+        )
+        CL_cache_imp! = ClimaLand.make_update_implicit_cache(land)
+        problem = ClimaTimeSteppers.ODEProblem(
+            ClimaTimeSteppers.ClimaODEFunction(
+                T_exp! = exp_tendency!,
+                T_imp! = T_imp!,
+                dss! = ClimaLand.dss!,
+                cache_imp! = (Y, p, t) -> CL_cache_imp!(p, Y, t),
+            ),
+            Y,
+            (t0, tf),
+            p,
+        )
+        timestepper = ClimaTimeSteppers.IMEXAlgorithm(
+            ClimaTimeSteppers.ARS111(),
+            ClimaTimeSteppers.NewtonsMethod(
+                max_iters = 3,
+                update_j = ClimaTimeSteppers.UpdateEvery(
+                    ClimaTimeSteppers.NewNewtonIteration,
+                ),
+            ),
+        )
+        integrator = ClimaTimeSteppers.init(
+            problem,
+            timestepper;
+            dt = tf - t0,
+            adaptive = false,
+        )
+        ClimaTimeSteppers.step!(integrator)
+        Y = deepcopy(integrator.u)
+        p = deepcopy(integrator.p)
+        ClimaLand.total_liq_water_vol_per_area!(
+            p.total_water,
+            land,
+            Y,
+            p,
+            t0,
+            sfc_cache,
+        )
+        ClimaLand.total_energy_per_area!(
+            p.total_energy,
+            land,
+            Y,
+            p,
+            t0,
+            sfc_cache,
+        )
+        return (;
+            Y,
+            p,
+            Δ_water = p.total_water .- water_0,
+            Δ_energy = p.total_energy .- energy_0,
+        )
+    end
+    scalar(x) = Array(parent(x))[1]
+    LAI = TimeVaryingInput((t) -> 2.0)
+    land_model(land_use) = LandModel{FT}(
+        forcing,
+        LAI,
+        toml_dict,
+        domain,
+        450.0;
+        land_use,
+        conservation = true,
+    )
+
+    rainfed = step_land(land_model(nothing))
+    irrigated_land = land_model(LandUse(nothing, FT(0.5)))
+    irrigated = step_land(irrigated_land)
+    irrigation = scalar(irrigated.p.canopy.soil_moisture_stress.irrigation)
+    @test irrigation > 0
+    @test scalar(irrigated.p.canopy.soil_moisture_stress.βm) >
+          scalar(rainfed.p.canopy.soil_moisture_stress.βm)
+    @test scalar(irrigated.p.canopy.turbulent_fluxes.vapor_flux) >
+          scalar(rainfed.p.canopy.turbulent_fluxes.vapor_flux)
+    # Irrigation closes the water and energy budgets
+    @test scalar(irrigated.Y.∫F_vol_liq_water_dt) ≈ scalar(irrigated.Δ_water)
+    @test scalar(irrigated.Y.∫F_vol_e_dt) ≈ scalar(irrigated.Δ_energy)
+
+    # No irrigated land is the same as no land use
+    unirrigated = step_land(land_model(LandUse(nothing, FT(0))))
+    for (a, b) in (
+        (unirrigated.Y.soil.ϑ_l, rainfed.Y.soil.ϑ_l),
+        (unirrigated.Y.soil.ρe_int, rainfed.Y.soil.ρe_int),
+        (unirrigated.Y.canopy.energy.T, rainfed.Y.canopy.energy.T),
+        (unirrigated.Y.∫F_vol_liq_water_dt, rainfed.Y.∫F_vol_liq_water_dt),
+        (unirrigated.Y.∫F_vol_e_dt, rainfed.Y.∫F_vol_e_dt),
+    )
+        @test Array(parent(a)) == Array(parent(b))
+    end
+
+    # With the optimal LAI model, the crops have the MODIS climatological LAI
+    land_use = LandUse(FT(0.4), FT(0.5))
+    cropland_land = LandModel{FT}(
+        forcing,
+        toml_dict,
+        domain,
+        450.0;
+        land_use,
+        conservation = true,
+    )
+    @test cropland_land.canopy.biomass.cropland.crop_fraction ===
+          land_use.crop_fraction
+    cropland = step_land(cropland_land)
+    @test scalar(cropland.p.canopy.biomass.crop_LAI) > 0
+    @test scalar(cropland.p.canopy.soil_moisture_stress.irrigation) > 0
+    @test scalar(cropland.Y.∫F_vol_liq_water_dt) ≈ scalar(cropland.Δ_water)
+    @test scalar(cropland.Y.∫F_vol_e_dt) ≈ scalar(cropland.Δ_energy)
+
+    # The canopy must use the land use passed with it, with plant hydraulics
+    # that support irrigation
+    @test_throws ErrorException ClimaLand.check_land_use(
+        LandUse(nothing, FT(0.5)),
+        land_model(nothing).canopy,
+    )
+    @test_throws ErrorException ClimaLand.check_land_use(
+        LandUse(nothing, FT(0.5)),
+        cropland_land.canopy,
+    )
+    @test_throws ErrorException ClimaLand.check_irrigation(
+        nothing,
+        irrigated_land.canopy.soil_moisture_stress,
+    )
+end

@@ -131,3 +131,25 @@ end
     evaluate!(tmp2, LAI, t2)
     # checks that both evaluate without error even though beyond the bounds of the data
 end
+
+@testset "Land use maps" begin
+    domain = ClimaLand.Domains.SphericalShell(;
+        radius = FT(6378.1e3),
+        depth = FT(50),
+        nelements = (101, 15),
+        dz_tuple = FT.((10.0, 0.05)),
+    )
+    surface_space = domain.space.surface
+    crop_fraction = ClimaLand.Canopy.clm_crop_fraction(surface_space)
+    irrigated_fraction = ClimaLand.Canopy.clm_irrigated_fraction(surface_space)
+    @test axes(crop_fraction) == surface_space
+    @test axes(irrigated_fraction) == surface_space
+    crop = Array(parent(crop_fraction))
+    irrigated = Array(parent(irrigated_fraction))
+    @test all(0 .<= irrigated .<= crop .<= 1)
+    @test maximum(irrigated) > 0.5
+
+    land_use = ClimaLand.LandUse(surface_space)
+    @test Array(parent(land_use.crop_fraction)) == crop
+    @test Array(parent(land_use.irrigated_fraction)) == irrigated
+end

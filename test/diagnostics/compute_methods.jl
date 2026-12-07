@@ -240,6 +240,26 @@ end
     @test "nee" in names
     @test "twsa" in names
     @test !("slit" in names)
+    @test !("irr" in names)
+end
+
+@testset "LandModel with irrigation diagnostics compute, FT = $FT" begin
+    model = ClimaLand.LandModel{FT}(
+        forcing,
+        LAI,
+        toml_dict,
+        domain,
+        dt;
+        prognostic_land_components = (:canopy, :snow, :soil, :soilco2),
+        land_use = LandUse(nothing, FT(0.5)),
+    )
+    set_ic! =
+        ClimaLand.Simulations.make_set_initial_state_from_atmos_and_parameters(
+            model,
+        )
+    Y, p = initialize_with(set_ic!, model, t0)
+    names = check_all_diagnostics(model, Y, p, t0)
+    @test "irr" in names
 end
 
 @testset "LandModel with carbon pools diagnostics compute, FT = $FT" begin

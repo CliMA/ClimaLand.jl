@@ -21,4 +21,7 @@ ClimaLand.Canopy.update_soil_moisture_stress!
 ClimaLand.Canopy.update_piecewise_soil_moisture_stress!
 ClimaLand.Canopy.compute_tuzet_moisture_stress
 ClimaLand.Canopy.compute_piecewise_moisture_stress
+ClimaLand.Canopy.irrigated_moisture_stress
+ClimaLand.Canopy.irrigation_flux
+ClimaLand.Canopy.update_irrigation!
 ```
