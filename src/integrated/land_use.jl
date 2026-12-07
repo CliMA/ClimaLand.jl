@@ -8,8 +8,9 @@ keyword): the fraction of the land under crops, `crop_fraction`, and under irrig
 crops, `irrigated_fraction` (unitless, scalars or Fields), each `nothing` to leave it
 out.
 
-- Irrigated crops are not stressed by soil moisture, and irrigation supplies the
-  transpiration the soil does not (`Canopy.PiecewiseMoistureStressModel`).
+- Irrigated crops are not stressed by soil moisture. Irrigation, the transpiration the
+  soil does not supply (`Canopy.PiecewiseMoistureStressModel`), reaches the soil
+  surface like rain (`ground_irrigation`).
 - With the optimal LAI model, the crops have the MODIS climatological LAI
   (`Canopy.CroplandLAI`). Prescribed LAI already includes the crops, so the crop
   fraction is not used with it.
@@ -57,36 +58,61 @@ land_use_cropland(land_use::LandUse, surface_space) =
     Canopy.CroplandLAI(surface_space; land_use.crop_fraction)
 
 """
-    check_land_use(land_use, canopy)
+    ground_irrigation(p)
 
-Check that the `canopy` of a `LandModel` uses the `land_use` it is built with: its
-irrigated fraction and, with an optimal LAI model, its crop fraction.
+The irrigation (m s^-1, positive) of a land model with a canopy, from its cache `p`,
+which reaches the soil surface like rain; `nothing` without irrigation.
 """
-check_land_use(::Nothing, canopy) = nothing
-function check_land_use(land_use::LandUse, canopy)
-    sms = canopy.soil_moisture_stress
-    sms_fraction =
-        sms isa Canopy.PiecewiseMoistureStressModel ? sms.irrigated_fraction :
-        nothing
-    if !(
-        sms_fraction === land_use.irrigated_fraction &&
-        uses_crop_fraction(canopy.biomass, land_use.crop_fraction)
+ground_irrigation(p) = get(p.canopy.soil_moisture_stress, :irrigation, nothing)
+
+"""
+    add_irrigation_influx(liquid_influx, irrigation)
+
+The liquid water volume flux at the surface of the soil, `liquid_influx` (m s^-1,
+negative downward), with the `irrigation` (m s^-1, positive) added.
+"""
+add_irrigation_influx(liquid_influx, ::Nothing) = liquid_influx
+add_irrigation_influx(liquid_influx, irrigation) =
+    @. lazy(liquid_influx - irrigation)
+
+"""
+    add_irrigation_infiltration_energy(
+        infiltration_energy_flux,
+        irrigation,
+        p,
+        liquid_influx,
+        earth_param_set,
     )
-        error("The `canopy` does not use the `land_use` passed with it")
-    end
-    return nothing
-end
+
+The energy flux of the water infiltrating the soil (W m^-2), `infiltration_energy_flux`,
+with that of the irrigation that infiltrates added: the irrigation infiltrates in the
+same fraction as the rest of the liquid influx, `liquid_influx`, which includes it.
+"""
+add_irrigation_infiltration_energy(
+    infiltration_energy_flux,
+    ::Nothing,
+    p,
+    liquid_influx,
+    earth_param_set,
+) = infiltration_energy_flux
+add_irrigation_infiltration_energy(
+    infiltration_energy_flux,
+    irrigation,
+    p,
+    liquid_influx,
+    earth_param_set,
+) = @. lazy(
+    infiltration_energy_flux -
+    Soil.compute_infiltration_fraction(p.soil.infiltration, liquid_influx) *
+    irrigation_energy_flux(irrigation, p.drivers.T, earth_param_set),
+)
 
 """
-    uses_crop_fraction(biomass, crop_fraction)
+    irrigation_energy_flux(irrigation, T_air, earth_param_set)
 
-Whether the `biomass` model uses the crop fraction `crop_fraction`: that of the cropland
-of an optimal LAI model; any crop fraction for a prescribed LAI, which already includes
-the crops.
+The energy flux (W m^-2) of the irrigation, `irrigation` (m s^-1, positive), which
+arrives at the air temperature `T_air` (K).
 """
-uses_crop_fraction(biomass, crop_fraction) = true
-uses_crop_fraction(biomass::Canopy.ZhouOptimalLAIModel, crop_fraction) =
-    isnothing(biomass.cropland) ? isnothing(crop_fraction) :
-    biomass.cropland.crop_fraction === crop_fraction
-uses_crop_fraction(biomass::Canopy.PrognosticCarbonModel, crop_fraction) =
-    uses_crop_fraction(biomass.lai_model, crop_fraction)
+irrigation_energy_flux(irrigation, T_air, earth_param_set) =
+    irrigation *
+    ClimaLand.Soil.volumetric_internal_energy_liq(T_air, earth_param_set)

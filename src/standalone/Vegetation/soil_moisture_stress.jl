@@ -127,8 +127,9 @@ Citation: https://doi.org/10.1016/j.agrformet.2011.05.019
 With an `irrigated_fraction` f (a scalar or Field, `nothing` without irrigation), the
 irrigated crops are unstressed and the rest of the land is rainfed, so that the stress
 factor is `f + (1 - f) β_rainfed` (`irrigated_moisture_stress`), where `β_rainfed` is
-that of the soil moisture. Irrigation supplies the transpiration the rainfed share of
-the stress factor does not (`irrigation_flux`), and the soil the rest.
+that of the soil moisture. The irrigation is the transpiration beyond that of a rainfed
+canopy (`irrigation_flux`); in land models it reaches the soil surface like rain, and
+the roots take all of the transpiration from the soil.
 """
 struct PiecewiseMoistureStressModel{
     FT,
@@ -201,10 +202,10 @@ irrigated_moisture_stress(β_rainfed, irrigated_fraction) =
 """
     irrigation_flux(transpiration, β_rainfed, βm)
 
-The water irrigation supplies to the transpiration `transpiration` (m s^-1, positive
-upward) of a canopy with the stress factor `βm`: the transpiration in excess of that of
-a rainfed canopy, with the stress factor `β_rainfed`, as transpiration scales with the
-stress factor. It is zero when the canopy takes up water (dew).
+The irrigation (m s^-1, positive) for the transpiration `transpiration` (m s^-1,
+positive upward) of a canopy with the stress factor `βm`: the transpiration in excess of
+that of a rainfed canopy, with the stress factor `β_rainfed`, as transpiration scales
+with the stress factor. It is zero when the canopy takes up water (dew).
 """
 function irrigation_flux(transpiration, β_rainfed, βm)
     irrigated_share = ifelse(βm > 0, 1 - β_rainfed / βm, zero(βm))
@@ -231,9 +232,8 @@ end
 """
     update_irrigation!(p, soil_moisture_stress)
 
-With irrigation, updates the water irrigation supplies to transpiration,
-`p.canopy.soil_moisture_stress.irrigation` (`irrigation_flux`), from the canopy
-transpiration; does nothing otherwise.
+With irrigation, updates the irrigation, `p.canopy.soil_moisture_stress.irrigation`
+(`irrigation_flux`), from the canopy transpiration; does nothing otherwise.
 """
 update_irrigation!(p, soil_moisture_stress) = nothing
 function update_irrigation!(p, model::IrrigatedMoistureStressModel)
@@ -249,7 +249,7 @@ end
 """
     irrigation(p, soil_moisture_stress)
 
-The water irrigation supplies to transpiration (m s^-1, positive into the land):
+The irrigation (m s^-1, positive into the land):
 `p.canopy.soil_moisture_stress.irrigation` with irrigation, and zero otherwise.
 """
 irrigation(p, ::AbstractSoilMoistureStressModel{FT}) where {FT} = zero(FT)

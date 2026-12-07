@@ -150,7 +150,7 @@ end
     @test irrigated_moisture_stress(FT(0.5), FT(1)) == FT(1)
     @test irrigated_moisture_stress(FT(0.5), FT(0.3)) ≈ FT(0.65)
 
-    # The soil supplies the transpiration of a rainfed canopy, irrigation the rest
+    # Irrigation is the transpiration beyond that of a rainfed canopy
     T = FT(4e-8)
     βm = irrigated_moisture_stress(FT(0.5), FT(0.3))
     @test T - irrigation_flux(T, FT(0.5), βm) ≈ T * FT(0.5) / βm

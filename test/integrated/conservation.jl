@@ -255,16 +255,25 @@ end
     t0 = ITime(0, Second(1), irrigation_start)
     tf = ITime(450, Second(1), irrigation_start)
 
-    function step_land(land)
+    # By default, a soil between the wilting point and field capacity: the canopy is
+    # stressed
+    function step_land(
+        land;
+        soil_water = (θ_low, θ_high, ν, z) -> (θ_high + θ_low) / 2,
+    )
         Y, p, cds = initialize(land)
         set_ic! =
             ClimaLand.Simulations.make_set_initial_state_from_atmos_and_parameters(
                 land,
             )
         set_ic!(Y, p, t0, land)
-        # A soil between the wilting point and field capacity: the canopy is stressed
         (; θ_high, θ_low) = land.canopy.soil_moisture_stress
-        @. Y.soil.ϑ_l = (θ_high + θ_low) / 2
+        @. Y.soil.ϑ_l = soil_water(
+            θ_low,
+            θ_high,
+            land.soil.parameters.ν,
+            land.soil.domain.fields.z,
+        )
         ClimaLand.make_set_initial_cache(land)(p, Y, t0)
         sfc_cache = p.scratch1 .* 0
         water_0 = copy(p.total_water)
@@ -353,9 +362,29 @@ end
           scalar(rainfed.p.canopy.soil_moisture_stress.βm)
     @test scalar(irrigated.p.canopy.turbulent_fluxes.vapor_flux) >
           scalar(rainfed.p.canopy.turbulent_fluxes.vapor_flux)
-    # Irrigation closes the water and energy budgets
+    # Irrigation reaches the soil surface, and the budgets close
+    @test scalar(irrigated.p.soil.infiltration) <
+          scalar(rainfed.p.soil.infiltration)
     @test scalar(irrigated.Y.∫F_vol_liq_water_dt) ≈ scalar(irrigated.Δ_water)
     @test scalar(irrigated.Y.∫F_vol_e_dt) ≈ scalar(irrigated.Δ_energy)
+
+    # On a soil too dry for rainfed plants, the irrigated crops still transpire
+    dry = step_land(irrigated_land; soil_water = (θ_low, θ_high, ν, z) -> θ_low)
+    @test scalar(dry.p.canopy.soil_moisture_stress.irrigation) > 0
+    @test scalar(dry.Y.∫F_vol_liq_water_dt) ≈ scalar(dry.Δ_water)
+    @test scalar(dry.Y.∫F_vol_e_dt) ≈ scalar(dry.Δ_energy)
+
+    # Over a water table just below the roots, part of the irrigation runs off;
+    # TOPMODEL counts only layers wetter than the porosity as saturated
+    shallow = step_land(
+        irrigated_land;
+        soil_water = (θ_low, θ_high, ν, z) ->
+            ifelse(z < -1, ν + FT(0.001), θ_low),
+    )
+    @test scalar(shallow.p.canopy.soil_moisture_stress.irrigation) > 0
+    @test scalar(shallow.p.soil.R_s) > 0
+    @test scalar(shallow.Y.∫F_vol_liq_water_dt) ≈ scalar(shallow.Δ_water)
+    @test scalar(shallow.Y.∫F_vol_e_dt) ≈ scalar(shallow.Δ_energy)
 
     # No irrigated land is the same as no land use
     unirrigated = step_land(land_model(LandUse(nothing, FT(0))))
@@ -406,23 +435,9 @@ end
         land_use = LandUse(crop_fraction, FT(0.5)),
     )
     @test :crop_LAI in ClimaLand.auxiliary_vars(carbon_land.canopy.biomass)
-    @test_throws ErrorException ClimaLand.check_land_use(
-        LandUse(FT(0.3), FT(0.5)),
-        carbon_land.canopy,
-    )
 
-    # The canopy must use the land use passed with it, with plant hydraulics
-    # that support irrigation
-    @test_throws ErrorException ClimaLand.check_land_use(
-        LandUse(nothing, FT(0.5)),
-        rainfed_land.canopy,
-    )
-    @test_throws ErrorException ClimaLand.check_land_use(
-        LandUse(nothing, FT(0.5)),
-        cropland_land.canopy,
-    )
-    @test_throws ErrorException ClimaLand.check_irrigation(
-        nothing,
-        irrigated_land.canopy.soil_moisture_stress,
-    )
+    # Land use is on by default
+    default_land = LandModel{FT}(forcing, LAI, toml_dict, domain, 450.0)
+    @test default_land.canopy.soil_moisture_stress isa
+          Canopy.IrrigatedMoistureStressModel
 end

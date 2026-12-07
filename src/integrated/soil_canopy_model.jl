@@ -87,7 +87,6 @@ struct SoilCanopyModel{
             canopy.soil_moisture_stress,
             soil.parameters,
         )
-        check_irrigation(canopy.hydraulics, canopy.soil_moisture_stress)
 
         return new{FT, MM, SM, VM}(soilco2, soil, canopy)
     end
@@ -609,14 +608,14 @@ end
 
 Returns the liquid water volume flux at the surface of the soil; in
  a model without snow as a prognostic variable, the influx is
-the liquid precipitation as a volume flux.
+the liquid precipitation as a volume flux, plus irrigation (`ground_irrigation`).
 """
 function Soil.compute_liquid_influx(
     p,
     model,
     prognostic_land_components::Val{(:canopy, :soil, :soilco2)},
 )
-    return p.drivers.P_liq
+    return add_irrigation_influx(p.drivers.P_liq, ground_irrigation(p))
 end
 
 function ClimaLand.Soil.sublimation_source(

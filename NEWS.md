@@ -9,14 +9,15 @@ main
   The Q10 factor of the maintenance respiration now scales only the root and stem terms, since
   `Rd` has its own temperature response (no change at the default Q10 = 1).
   PR [#2000](https://github.com/CliMA/ClimaLand.jl/pull/2000)
-- ![][badge-✨feature] Land use, off by default: pass `land_use = LandUse(surface_space)`
-  to the default `LandModel` constructors for the cropland and irrigated cropland of the
-  CLM5 surface data for the year 2000. Irrigated crops are not stressed by soil moisture:
-  the moisture stress factor is `f + (1 - f) β` for an irrigated fraction `f`, and
-  irrigation supplies the transpiration the soil does not, in the new diagnostic `irr`,
-  so the water budget closes. With the optimal LAI model, the crops have the MODIS
-  climatological LAI (`Canopy.CroplandLAI`), weighted with the optimal LAI by the crop
-  fraction. Issue [#2002](https://github.com/CliMA/ClimaLand.jl/issues/2002)
+- ![][badge-✨feature] Land use, on by default in the default `LandModel` constructors
+  (keyword `land_use`, `nothing` to turn it off): the cropland and irrigated cropland of
+  the CLM5 surface data for the year 2000. Irrigated crops are not stressed by soil
+  moisture: the moisture stress factor is `f + (1 - f) β` for an irrigated fraction `f`.
+  Irrigation, the transpiration beyond that of rainfed crops (new diagnostic `irr`),
+  reaches the soil surface like rain. With the optimal LAI model, the crops have the
+  MODIS climatological LAI (`Canopy.CroplandLAI`), weighted with the optimal LAI by the
+  crop fraction; an optimal LAI model passed as `biomass` has crops only if built with a
+  `cropland`. Issue [#2002](https://github.com/CliMA/ClimaLand.jl/issues/2002)
 
 v1.17.0
 ----

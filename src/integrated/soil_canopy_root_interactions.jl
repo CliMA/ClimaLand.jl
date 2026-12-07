@@ -117,11 +117,10 @@ end
     update_root_extraction!(p, Y, t, land, hydraulics::Canopy.SteadyStateModel, sms)
 
 Computes the root extraction at each level in the soil by assuming a steady state between the canopy and soil layers,
-so that root extraction integrates to transpiration, less the water irrigation supplies (`Canopy.irrigation`). The flux
-from each layer is proportional to its `root_water_weight`: the root density times the soil moisture stress factor for
-the piecewise moisture stress model, or times the hydraulic conductivity for moisture stress models that do not depend
-on soil moisture (e.g. the Tuzet model, which depends on leaf water potential, or the no stress model). This may not be
-stable for all situations since we treat root extraction explicitly.
+so that root extraction integrates to transpiration. The flux from each layer is proportional to its `root_water_weight`:
+the root density times the soil moisture stress factor for the piecewise moisture stress model, or times the hydraulic
+conductivity for moisture stress models that do not depend on soil moisture (e.g. the Tuzet model, which depends on leaf
+water potential, or the no stress model). This may not be stable for all situations since we treat root extraction explicitly.
 """
 function update_root_extraction!(
     p,
@@ -132,10 +131,9 @@ function update_root_extraction!(
     sms,
 )
     weight = root_water_weight(p, sms, land.canopy)
-    irrigation = Canopy.irrigation(p, sms)
     # p.root_dryness_norm = ∫ weight dz, cached in update_hydraulics!
     @. p.root_extraction =
-        weight * (p.canopy.turbulent_fluxes.vapor_flux - irrigation) /
+        weight * p.canopy.turbulent_fluxes.vapor_flux /
         nonzero_norm(p.root_dryness_norm)
     @. p.root_energy_extraction =
         p.root_extraction * ClimaLand.Soil.volumetric_internal_energy_liq(
@@ -163,8 +161,7 @@ when both soil and plant
 hydraulics are modeled prognostically. This is for use in an LSM.
 
 It is computed by summing the flux of water per ground area between
-roots and soil at each soil layer, plus the water irrigation supplies
-to the roots (`Canopy.irrigation`).
+roots and soil at each soil layer.
 """
 function Canopy.root_water_flux_per_ground_area!(
     fa::ClimaCore.Fields.Field,
@@ -176,8 +173,6 @@ function Canopy.root_water_flux_per_ground_area!(
     t,
 )
     ClimaCore.Operators.column_integral_definite!(fa, p.root_extraction)
-    irrigation = Canopy.irrigation(p, canopy.soil_moisture_stress)
-    @. fa += irrigation
 end
 
 """
@@ -201,8 +196,7 @@ Note that this energy flux is not typically included in land surface
 models. We account for it when the soil model is prognostic because
 the soil model includes the energy in the soil water in its energy
 balance; therefore, in order to conserve energy, the canopy model
-must account for it as well. The water irrigation supplies to the canopy
-brings its energy too (`irrigation_energy_flux`).
+must account for it as well.
 """
 function Canopy.root_energy_flux_per_ground_area!(
     fa_energy::ClimaCore.Fields.Field,
@@ -217,36 +211,7 @@ function Canopy.root_energy_flux_per_ground_area!(
         fa_energy,
         p.root_energy_extraction,
     )
-    irrigation = Canopy.irrigation(p, canopy.soil_moisture_stress)
-    @. fa_energy +=
-        irrigation_energy_flux(irrigation, p.drivers.T, canopy.earth_param_set)
 end
-
-"""
-    irrigation_energy_flux(irrigation, T_air, earth_param_set)
-
-The energy flux (W m^-2) of the water irrigation supplies, `irrigation` (m s^-1),
-which arrives at the air temperature `T_air` (K).
-"""
-irrigation_energy_flux(irrigation, T_air, earth_param_set) =
-    irrigation *
-    ClimaLand.Soil.volumetric_internal_energy_liq(T_air, earth_param_set)
-
-"""
-    check_irrigation(hydraulics, soil_moisture_stress)
-
-Check that irrigation, if any, is used with plant hydraulics that support it: the
-`SteadyStateModel`, whose root extraction leaves to irrigation the transpiration of the
-irrigated crops.
-"""
-check_irrigation(hydraulics, soil_moisture_stress) = nothing
-check_irrigation(
-    hydraulics::Canopy.SteadyStateModel,
-    ::Canopy.IrrigatedMoistureStressModel,
-) = nothing
-check_irrigation(hydraulics, ::Canopy.IrrigatedMoistureStressModel) = error(
-    "Irrigation requires the SteadyStateModel plant hydraulics, not $(nameof(typeof(hydraulics)))",
-)
 
 """
     RootExtraction{FT} <: Soil.AbstractSoilSource{FT}

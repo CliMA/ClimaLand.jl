@@ -108,7 +108,6 @@ mutable struct LandModel{
             canopy.soil_moisture_stress,
             soil.parameters,
         )
-        check_irrigation(canopy.hydraulics, canopy.soil_moisture_stress)
 
         # LandModel-specific checks
         # Runoff and sublimation are also automatically included in the soil model
@@ -174,7 +173,7 @@ end
             additional_sources = (ClimaLand.RootExtraction{FT}(),),
         ),
         biomass = nothing,
-        land_use = nothing,
+        land_use = LandUse(Domains.obtain_surface_domain(domain).space.surface),
         canopy = Canopy.CanopyModel{FT}(
             Domains.obtain_surface_domain(domain),
             (;
@@ -240,10 +239,10 @@ A biomass model other than the default `PrescribedBiomassModel`, e.g. a
 the default soilco2 model receives the litter of the canopy carbon pools, which makes its
 soil organic carbon prognostic (`PrognosticSoilOrganicCarbon`).
 
-A `LandUse`, e.g. `LandUse(surface_space)`, passed as `land_use` irrigates the irrigated
-crops of the default soil moisture stress model; the prescribed LAI already includes the
-crops. A `canopy` passed with it must use its irrigated fraction. By default there is no
-land use.
+By default, the land use of the CLM5 surface data (`LandUse(surface_space)`) irrigates the
+irrigated crops of the default soil moisture stress model; the prescribed LAI already
+includes the crops. Pass `land_use = nothing` for no land use. The `land_use` only sets
+the default soil moisture stress model: a `canopy` passed in is used as is.
 
 Also by default the additional prognostic variables for tracking conservation are not added.
 """
@@ -266,7 +265,7 @@ function LandModel{FT}(
         additional_sources = (ClimaLand.RootExtraction{FT}(),),
     ),
     biomass = nothing,
-    land_use = nothing,
+    land_use = LandUse(Domains.obtain_surface_domain(domain).space.surface),
     canopy = Canopy.CanopyModel{FT}(
         Domains.obtain_surface_domain(domain),
         (;
@@ -329,7 +328,6 @@ function LandModel{FT}(
     isnothing(biomass) ||
         canopy.biomass === biomass ||
         error("The `canopy` does not use the `biomass` passed with it")
-    check_land_use(land_use, canopy)
     return LandModel{FT}(canopy, snow, soil, soilco2, lake; conservation)
 end
 
@@ -353,7 +351,7 @@ end
             additional_sources = (ClimaLand.RootExtraction{FT}(),),
         ),
         biomass = nothing,
-        land_use = nothing,
+        land_use = LandUse(Domains.obtain_surface_domain(domain).space.surface),
         canopy = Canopy.CanopyModel{FT}(
             Domains.obtain_surface_domain(domain),
             (;
@@ -405,11 +403,12 @@ A different biomass model, e.g. a `ZhouOptimalLAIModel` with a prescribed tree s
 `canopy` passed with it must use that same biomass model. With a `PrognosticCarbonModel`,
 the default soilco2 model receives the litter of the canopy carbon pools.
 
-A `LandUse`, e.g. `LandUse(surface_space)`, passed as `land_use` irrigates the irrigated
-crops of the default soil moisture stress model, and gives the crops of the default
-`ZhouOptimalLAIModel` the MODIS climatological LAI (`Canopy.CroplandLAI`). A `canopy` or
-`biomass` passed with it must use its irrigated and crop fractions. By default there is
-no land use.
+By default, the land use of the CLM5 surface data (`LandUse(surface_space)`) irrigates the
+irrigated crops of the default soil moisture stress model, and gives the crops of the
+default `ZhouOptimalLAIModel` the MODIS climatological LAI (`Canopy.CroplandLAI`). Pass
+`land_use = nothing` for no land use. The `land_use` only sets the defaults of the soil
+moisture stress and biomass models: a `canopy` or `biomass` passed in is used as is, so
+an optimal LAI model passed as `biomass` has crops only if built with a `cropland`.
 
 See also the constructor `LandModel{FT}(forcing, LAI, toml_dict, domain, Δt; ...)` for
 the version that uses prescribed LAI from a `TimeVaryingInput`.
@@ -434,7 +433,7 @@ function LandModel{FT}(
         additional_sources = (ClimaLand.RootExtraction{FT}(),),
     ),
     biomass = nothing,
-    land_use = nothing,
+    land_use = LandUse(Domains.obtain_surface_domain(domain).space.surface),
     canopy = Canopy.CanopyModel{FT}(
         Domains.obtain_surface_domain(domain),
         (;
@@ -496,7 +495,6 @@ function LandModel{FT}(
     isnothing(biomass) ||
         canopy.biomass === biomass ||
         error("The `canopy` does not use the `biomass` passed with it")
-    check_land_use(land_use, canopy)
     return LandModel{FT}(canopy, snow, soil, soilco2, lake; conservation)
 end
 
@@ -1077,7 +1075,12 @@ function make_exp_tendency(land::LandModel)
                 ) *
                 (
                     e_flux_falling_rain * p.bare_soil_fraction +
-                    p.snow.energy_runoff * p.snow.snow_cover_fraction
+                    p.snow.energy_runoff * p.snow.snow_cover_fraction -
+                    irrigation_energy_flux(
+                        irrigation,
+                        p.drivers.T,
+                        land.soil.parameters.earth_param_set,
+                    )
                 ),
             )
             energy_subsurface_runoff =
@@ -1262,8 +1265,8 @@ end
             },
     )
 
-Returns the liquid water volume flux at the surface of the soil; uses
-the same method as the soil+snow integrated model.
+Returns the liquid water volume flux at the surface of the soil: that of the soil+snow
+integrated model, plus irrigation (`ground_irrigation`).
 """
 function Soil.compute_liquid_influx(
     p,
@@ -1275,7 +1278,10 @@ function Soil.compute_liquid_influx(
         Val{(:canopy, :lake, :snow, :soil)},
     },
 )
-    Soil.compute_liquid_influx(p, model, Val((:snow, :soil)))
+    return add_irrigation_influx(
+        Soil.compute_liquid_influx(p, model, Val((:snow, :soil))),
+        ground_irrigation(p),
+    )
 end
 
 """
@@ -1314,7 +1320,7 @@ Canopy.ground_water_input(
 
 Computes the energy associated with infiltration of
 liquid water into the soil; uses the same method as
-the soil+snow integrated model.
+the soil+snow integrated model, plus the energy of the irrigation that infiltrates.
 """
 function Soil.compute_infiltration_energy_flux(
     p,
@@ -1331,15 +1337,21 @@ function Soil.compute_infiltration_energy_flux(
     Y,
     t,
 )
-    Soil.compute_infiltration_energy_flux(
+    return add_irrigation_infiltration_energy(
+        Soil.compute_infiltration_energy_flux(
+            p,
+            runoff,
+            atmos,
+            Val((:snow, :soil)),
+            liquid_influx,
+            model,
+            Y,
+            t,
+        ),
+        ground_irrigation(p),
         p,
-        runoff,
-        atmos,
-        Val((:snow, :soil)),
         liquid_influx,
-        model,
-        Y,
-        t,
+        model.parameters.earth_param_set,
     )
 end
 

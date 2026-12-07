@@ -254,7 +254,7 @@ function define_diagnostics!(land_model, possible_diags)
         long_name = "Irrigation",
         standard_name = "irrigation",
         units = "kg m^-2 s^-1",
-        comments = "The water irrigation supplies to the transpiration of irrigated crops, beyond what the soil supplies (flux of water mass, kg of water per m^2 of ground per second).",
+        comments = "Water applied to the soil surface for irrigated crops, their transpiration beyond that of rainfed crops (flux of water mass, kg of water per m^2 of ground per second).",
         compute! = (out, Y, p, t) ->
             compute_irrigation!(out, Y, p, t, land_model),
     )
