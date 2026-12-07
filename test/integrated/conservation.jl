@@ -357,6 +357,18 @@ end
     @test scalar(irrigated.Y.∫F_vol_liq_water_dt) ≈ scalar(irrigated.Δ_water)
     @test scalar(irrigated.Y.∫F_vol_e_dt) ≈ scalar(irrigated.Δ_energy)
 
+    # No irrigated land is the same as no land use
+    unirrigated = step_land(land_model(LandUse(nothing, FT(0))))
+    for (a, b) in (
+        (unirrigated.Y.soil.ϑ_l, rainfed.Y.soil.ϑ_l),
+        (unirrigated.Y.soil.ρe_int, rainfed.Y.soil.ρe_int),
+        (unirrigated.Y.canopy.energy.T, rainfed.Y.canopy.energy.T),
+        (unirrigated.Y.∫F_vol_liq_water_dt, rainfed.Y.∫F_vol_liq_water_dt),
+        (unirrigated.Y.∫F_vol_e_dt, rainfed.Y.∫F_vol_e_dt),
+    )
+        @test Array(parent(a)) == Array(parent(b))
+    end
+
     # With the optimal LAI model, the crops have the MODIS climatological LAI
     land_use = LandUse(FT(0.4), FT(0.5))
     cropland_land = LandModel{FT}(
