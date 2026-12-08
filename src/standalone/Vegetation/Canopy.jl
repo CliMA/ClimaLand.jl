@@ -484,7 +484,8 @@ mirrored into `p.canopy.biomass.area_index.leaf`.
   weighted by the tree share (`AreaIndexFromMaxLAI`), or prescribed (scalar or Field)
 - `RAI`: Root area index (m2/m2); like `SAI`, with `RAI_coeff_tree` and
   `RAI_coeff_grass`
-- `rooting_depth`: Rooting depth (m), default from CLM data
+- `rooting_depth`: Rooting depth (m), default from CLM data, or
+  `ClimateRootingDepth{FT}(toml_dict)` to compute it from the simulated climate and tree share
 - `height`: Canopy height (m), default from CLM data
 - `tree_share`: Tree share of the vegetation (dimensionless), which sets the unit cost of
   leaves; by default computed from the simulated climate (`ClimateTreeShare()`), or

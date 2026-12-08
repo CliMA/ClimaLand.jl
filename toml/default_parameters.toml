@@ -244,6 +244,49 @@ type = "float"
 description = "Temperature sensitivity (Q10) of the leaf maintenance of the optimal-LAI model (dimensionless)."
 tag = "OptimalLAIModel"
 
+# Climate rooting depth of the optimal-LAI model (ClimateRootingDepth)
+["rooting_depth_a_tree"]
+value = 1.224
+type = "float"
+description = "Factor of the annual potential evaporation (m/yr) in the rooting depth D95 of trees (yr): D95 = PET_a (a + b U(S)). Schenk & Jackson (2009), savannas and woodlands; bounds 0.8-1.6."
+tag = "ClimateRootingDepth"
+
+["rooting_depth_b_tree"]
+value = 1.103
+type = "float"
+description = "Factor of the annual potential evaporation (m/yr) in the D95 of trees at a large storage index (yr). Schenk & Jackson (2009), savannas and woodlands; bounds 0.5-2.5."
+tag = "ClimateRootingDepth"
+
+["rooting_depth_a_grass"]
+value = 0.4
+type = "float"
+description = "Factor of the annual potential evaporation (m/yr) in the D95 of grasses (yr). Lowered from 0.782 (Schenk & Jackson 2009, grasslands) to match the median field rooting depths of grasses (RSIP, Tumber-Davila et al. 2022); bounds 0.3-0.8."
+tag = "ClimateRootingDepth"
+
+["rooting_depth_b_grass"]
+value = 0.5
+type = "float"
+description = "Factor of the annual potential evaporation (m/yr) in the D95 of grasses at a large storage index (yr). Lowered from 1.367 (Schenk & Jackson 2009, grasslands) to match the field rooting depths of grasses (RSIP, Tumber-Davila et al. 2022); bounds 0-1.4."
+tag = "ClimateRootingDepth"
+
+["rooting_depth_S_half"]
+value = 0.3
+type = "float"
+description = "Storage index (m) at which the seasonal term of the rooting depth is half its maximum. Schenk & Jackson (2009); bounds 0.15-0.5."
+tag = "ClimateRootingDepth"
+
+["rooting_depth_D95_min"]
+value = 0.3
+type = "float"
+description = "Minimum rooting depth D95 (m), the depth above which 95% of the roots lie. Schenk & Jackson (2009)."
+tag = "ClimateRootingDepth"
+
+["rooting_depth_D95_max"]
+value = 10.0
+type = "float"
+description = "Maximum rooting depth D95 (m), the depth above which 95% of the roots lie; a third of it is the e-folding depth, which the 15 m soil column of the global runs resolves."
+tag = "ClimateRootingDepth"
+
 # Prognostic carbon pools
 
 ["carbon_construction_efficiency"]

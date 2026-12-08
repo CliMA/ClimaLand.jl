@@ -120,6 +120,99 @@ Tree share of `ZhouOptimalLAIModel` computed from the simulated climate
 struct ClimateTreeShare end
 
 """
+    ClimateRootingDepth{FT}(a_tree, b_tree, a_grass, b_grass, S_half, D95_min, D95_max)
+    ClimateRootingDepth{FT}(toml_dict)
+
+Rooting depth of `ZhouOptimalLAIModel` computed from the simulated climate and tree
+share (`climate_rooting_depth`) rather than prescribed by a map. The depth D95 above
+which 95% of the roots lie follows the regression of Schenk & Jackson (2009) for two
+growth forms:
+
+    D95_k = max(D95_min, PET_a (a_k + b_k U)),  U = 1 / (1 + ((S_a + 0.001 m) / S_half)^-6),
+
+with PET_a the annual potential evaporation (m yr^-1) and S_a the storage index (m) of
+`storage_index`; the D95 of trees and grasses are weighted by the tree share and capped
+at `D95_max`. From `toml_dict`, the parameters are `"rooting_depth_a_tree"`,
+`"rooting_depth_b_tree"`, `"rooting_depth_a_grass"`, `"rooting_depth_b_grass"`,
+`"rooting_depth_S_half"`, `"rooting_depth_D95_min"` and `"rooting_depth_D95_max"`.
+
+# References
+Schenk, H. J. & Jackson, R. B. (2009), ISLSCP II Ecosystem Rooting Depths, ORNL DAAC,
+https://doi.org/10.3334/ORNLDAAC/929.
+Schenk, H. J. & Jackson, R. B. (2005), Geoderma 126, 129-140,
+https://doi.org/10.1016/j.geoderma.2004.11.018.
+"""
+struct ClimateRootingDepth{FT <: AbstractFloat}
+    "Factor of the annual PET in the D95 of trees (yr)"
+    a_tree::FT
+    "Factor of the annual PET in the D95 of trees at a large storage index (yr)"
+    b_tree::FT
+    "Factor of the annual PET in the D95 of grasses (yr)"
+    a_grass::FT
+    "Factor of the annual PET in the D95 of grasses at a large storage index (yr)"
+    b_grass::FT
+    "Storage index at which the seasonal term is half its maximum (m)"
+    S_half::FT
+    "Minimum D95 (m)"
+    D95_min::FT
+    "Maximum D95 (m)"
+    D95_max::FT
+end
+
+ClimateRootingDepth{FT}(toml_dict::CP.ParamDict) where {FT <: AbstractFloat} =
+    ClimateRootingDepth{FT}(
+        toml_dict["rooting_depth_a_tree"],
+        toml_dict["rooting_depth_b_tree"],
+        toml_dict["rooting_depth_a_grass"],
+        toml_dict["rooting_depth_b_grass"],
+        toml_dict["rooting_depth_S_half"],
+        toml_dict["rooting_depth_D95_min"],
+        toml_dict["rooting_depth_D95_max"],
+    )
+
+Base.broadcastable(x::ClimateRootingDepth) = tuple(x)
+
+"""
+    storage_index(PET_a, W_a, W_def)
+
+Storage index S (m) of Schenk & Jackson (2005), the smaller of the dry-season water
+deficit `W_def` and the wet-season surplus, `W_def + W_a - PET_a`, from the annual
+potential evaporation `PET_a`, water input `W_a` and dry-season deficit `W_def` (m yr^-1):
+the water that a soil must store from the wet to the dry season. It is small where it
+is wet all year (no deficit) and in deserts (no surplus), and largest in seasonally dry
+climates.
+"""
+storage_index(PET_a, W_a, W_def) =
+    max(W_def + min(W_a - PET_a, zero(PET_a)), zero(PET_a))
+
+"""
+    growth_form_d95(PET_a, S, a, b, S_half, D95_min)
+
+D95 (m) of one growth form (`ClimateRootingDepth`) for the annual potential
+evaporation `PET_a` (m yr^-1) and storage index `S` (m).
+"""
+function growth_form_d95(PET_a, S, a, b, S_half, D95_min)
+    FT = typeof(PET_a)
+    U = 1 / (1 + ((S + FT(0.001)) / S_half)^(-6))
+    return max(D95_min, PET_a * (a + b * U))
+end
+
+"""
+    climate_rooting_depth(PET_a, S, tree_share, model::ClimateRootingDepth)
+
+E-folding rooting depth (m) of `root_distribution`, D95/3, for the annual potential
+evaporation `PET_a` (m yr^-1), the storage index `S` (m) and the tree share, with D95
+the tree-share-weighted D95 of trees and grasses, capped at `model.D95_max`.
+"""
+function climate_rooting_depth(PET_a, S, tree_share, model::ClimateRootingDepth)
+    (; a_tree, b_tree, a_grass, b_grass, S_half, D95_min, D95_max) = model
+    D95_tree = growth_form_d95(PET_a, S, a_tree, b_tree, S_half, D95_min)
+    D95_grass = growth_form_d95(PET_a, S, a_grass, b_grass, S_half, D95_min)
+    D95 = tree_share * D95_tree + (1 - tree_share) * D95_grass
+    return min(D95, D95_max) / 3
+end
+
+"""
     leaf_cost(tree_share, z_tree, z_grass)
 
 Unit cost of leaves `z` (mol m^-2 yr^-1) of a canopy whose share of trees is

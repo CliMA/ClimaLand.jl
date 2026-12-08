@@ -84,6 +84,7 @@ core_tests = Dict(
     "Canopy spatially varying height" => @include("standalone/Vegetation/test_spatially_varying_canopy_height.jl"),
     "P model tests" => @include("standalone/Vegetation/test_pmodel.jl"),
     "Optimal LAI tests" => @include("standalone/Vegetation/test_optimal_lai.jl"),
+    "Climate rooting depth tests" => @include("standalone/Vegetation/test_rooting_depth.jl"),
     "PFT tests" => @include("standalone/Vegetation/test_pfts.jl"),
 
     # Integrated LSM tests

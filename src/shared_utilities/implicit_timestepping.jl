@@ -101,6 +101,8 @@ function initialize_jacobian(Y::ClimaCore.Fields.FieldVector)
         @name(canopy.biomass.degree_days),
         @name(canopy.biomass.warm_days),
         @name(canopy.biomass.maintenance_days),
+        @name(canopy.biomass.deficit_annual),
+        @name(canopy.biomass.storage_index),
         @name(canopy.biomass.age),
         @name(canopy.biomass.C_sugar),
         @name(canopy.biomass.C_leaf),

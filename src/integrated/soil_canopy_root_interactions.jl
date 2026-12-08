@@ -33,8 +33,9 @@ function root_water_weight(p, sms::Canopy.PiecewiseMoistureStressModel, canopy)
     θ_l = p.soil.θ_l
     z = ClimaCore.Fields.coordinate_field(axes(θ_l)).z
     (; θ_high, θ_low, c) = sms
+    rooting_depth = Canopy.get_rooting_depth(p, canopy.biomass)
     return @. lazy(
-        Canopy.root_distribution(z, canopy.biomass.rooting_depth) *
+        Canopy.root_distribution(z, rooting_depth) *
         compute_piecewise_moisture_stress(θ_high, θ_low, c, θ_l),
     )
 end
@@ -42,9 +43,8 @@ end
 function root_water_weight(p, sms, canopy)
     K = p.soil.K
     z = ClimaCore.Fields.coordinate_field(axes(K)).z
-    return @. lazy(
-        Canopy.root_distribution(z, canopy.biomass.rooting_depth) * K,
-    )
+    rooting_depth = Canopy.get_rooting_depth(p, canopy.biomass)
+    return @. lazy(Canopy.root_distribution(z, rooting_depth) * K)
 end
 
 """
@@ -83,6 +83,7 @@ function update_root_extraction!(
     (; conductivity_model) = land.canopy.hydraulics.parameters
     LAI = p.canopy.biomass.area_index.leaf
     RAI = p.canopy.biomass.area_index.root
+    rooting_depth = Canopy.get_rooting_depth(p, land.canopy.biomass)
     # Note that we model the flux between each soil layer and the canopy as:
     # Flux = -K_eff x [(ψ_canopy - ψ_soil)/(z_canopy - z_soil) + 1], where
     # K_eff = K_soil K_canopy /(K_canopy + K_soil)
@@ -105,7 +106,7 @@ function update_root_extraction!(
                 p.canopy.hydraulics.ψ,
             ),
         ) *
-        Canopy.root_distribution(z, land.canopy.biomass.rooting_depth)
+        Canopy.root_distribution(z, rooting_depth)
     @. p.root_energy_extraction =
         p.root_extraction * ClimaLand.Soil.volumetric_internal_energy_liq(
             p.soil.T,
@@ -270,8 +271,8 @@ NVTX.@annotate function update_piecewise_soil_moisture_stress!(
     # normalized distribution for root density
     root_norm = p.scratch1 # A surface scratch field; included in lsm_aux_vars
     # for soilcanopy and land models.
-    root_dist =
-        @. lazy(Canopy.root_distribution(z, canopy.biomass.rooting_depth))
+    rooting_depth = Canopy.get_rooting_depth(p, canopy.biomass)
+    root_dist = @. lazy(Canopy.root_distribution(z, rooting_depth))
     # compute the root zone-averaged βm
     ClimaCore.Operators.column_integral_definite!(root_norm, root_dist)
     # p.root_dryness_norm = ∫ β(z) p(z) dz, cached in update_hydraulics!

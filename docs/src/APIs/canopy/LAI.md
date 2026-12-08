@@ -10,6 +10,7 @@ CurrentModule = ClimaLand.Canopy
 ClimaLand.Canopy.ZhouOptimalLAIModel
 ClimaLand.Canopy.OptimalLAIParameters
 ClimaLand.Canopy.OptimalLAIParameters{FT}(toml_dict::CP.ParamDict) where {FT}
+ClimaLand.Canopy.ClimateRootingDepth
 ```
 
 ## Methods
@@ -22,4 +23,6 @@ ClimaLand.Canopy.compute_L_max
 ClimaLand.Canopy.compute_m
 ClimaLand.Canopy.compute_steady_state_LAI
 ClimaLand.Canopy.lambertw0
+ClimaLand.Canopy.storage_index
+ClimaLand.Canopy.climate_rooting_depth
 ```

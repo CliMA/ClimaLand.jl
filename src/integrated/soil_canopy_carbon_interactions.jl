@@ -76,7 +76,7 @@ function update_soil_litter_input!(
     biomass::Canopy.PrognosticCarbonModel,
 )
     z = land.soil.domain.fields.z
-    (; rooting_depth) = biomass
+    rooting_depth = Canopy.get_rooting_depth(p, biomass)
     (; soil_litter_depth) = biomass.parameters
     (; L_leaf, L_stem, L_root) = p.canopy.biomass.carbon
     surface_profile = @. lazy(Canopy.root_distribution(z, soil_litter_depth))
