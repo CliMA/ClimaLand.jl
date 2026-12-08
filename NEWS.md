@@ -2,6 +2,16 @@ ClimaLand.jl Release Notes
 ========================
 main
 ----
+- ![][badge-🔥behavioralΔ] The canopy roughness lengths scale with the canopy height:
+  `canopy_z_0m_coeff` = 0.123 (Brutsaert, 1982; FAO-56) instead of 3.26e-6, and
+  `canopy_z_0b_coeff` = 0.039 instead of 0.00157, chosen so that the modeled diurnal range of
+  the surface temperature matches that at 60 FLUXNET towers (at tall canopies it was 1.73 times
+  the towers'). `pmodel_α`, `moisture_stress_c`, `SAI_coeff_tree`,
+  `soil_scalar_roughness_length`, `canopy_K_lw`, `canopy_subcanopy_wind_extinction_coefficient`
+  and `maximum_dry_soil_layer_depth` are retuned for the stronger coupling. In the
+  prescribed-LAI run, the monthly latent and sensible heat fluxes are 7% and 10% further from
+  ERA5 (annual RMSE).
+  Issue [#2003](https://github.com/CliMA/ClimaLand.jl/issues/2003)
 - ![][badge-🐛bugfix] `LandSimulation` updates the drivers every step by default
   (`updateat = Δt`) instead of every 3 hours. The global ERA5 forcing is hourly, and the
   3-hour hold skipped two of every three hours and made the canopy temperature jump at the

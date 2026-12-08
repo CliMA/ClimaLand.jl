@@ -54,7 +54,7 @@ for FT in (Float32, Float64)
         toml_dict = LP.create_toml_dict(FT)
         α = toml_dict["canopy_subcanopy_wind_extinction_coefficient"]
         z_min = toml_dict["canopy_subcanopy_min_reference_height"]
-        @test α == FT(0.0556)
+        @test α == FT(0.0431878)
         @test z_min == FT(2.86)
         h_atmos = FT(30)
         u = FT(3)
