@@ -309,6 +309,12 @@ end
     CanopyModel,
 } p.canopy.biomass.composition.tree
 
+@diagnostic_compute "rooting_depth" Union{
+    SoilCanopyModel,
+    LandModel,
+    CanopyModel,
+} p.canopy.biomass.rooting_depth
+
 @diagnostic_compute "fraction_c3_grass" Union{
     SoilCanopyModel,
     LandModel,

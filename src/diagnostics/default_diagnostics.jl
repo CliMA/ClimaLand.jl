@@ -478,6 +478,15 @@ function add_diagnostics!(
         diagnostics,
         ["a0d", "a0a", "a0c3", "a0c4", "pra", "fc3", "ftr", "fc3g", "fc4g"],
     )
+    add_diagnostics!(diagnostics, model, subcomponent.rooting_depth)
+    return nothing
+end
+function add_diagnostics!(
+    diagnostics,
+    model::CanopyModel,
+    subcomponent::ClimateRootingDepth,
+)
+    append!(diagnostics, ["rootd"])
     return nothing
 end
 # The carbon pools keep the diagnostics of the LAI model they wrap, and report their

@@ -658,6 +658,72 @@ function set_canopy_component_initial_conditions!(
                 Y.canopy.biomass.PET_annual .* FT(30 / 365)
         )
     end
+    set_rooting_depth_initial_conditions!(Y, model.rooting_depth, state_path)
+    return nothing
+end
+
+"""
+    set_rooting_depth_initial_conditions!(Y, rooting_depth, state_path)
+
+With a `ClimateRootingDepth`, sets the time integrated variables of the rooting depth of
+a `ZhouOptimalLAIModel` the optimal-LAI state at `state_path` does not hold, once the
+other ones are set: the yearly dry-season deficit `deficit_annual` sums the monthly
+30-day deficits `max(PET_30d - water_30d, 0)` of the state, scaled to 365 days, or,
+without them, is the annual deficit `max(PET_annual - precip_annual, 0)`, a lower
+bound; the lagged `storage_index` starts at the storage index of the yearly totals. A
+prescribed depth needs nothing.
+"""
+set_rooting_depth_initial_conditions!(Y, rooting_depth, state_path) = nothing
+function set_rooting_depth_initial_conditions!(
+    Y,
+    ::ClimaLand.Canopy.ClimateRootingDepth{FT},
+    state_path,
+) where {FT}
+    b = Y.canopy.biomass
+    in_state, dates =
+        isnothing(state_path) ? ((), nothing) :
+        NCDataset(state_path) do ds
+            filter(
+                n -> haskey(ds, n),
+                ("deficit_annual", "storage_index", "PET_30d", "water_30d"),
+            ),
+            haskey(ds, "time") ? ds["time"][:] : nothing
+        end
+    if !("deficit_annual" in in_state)
+        @. b.deficit_annual = max(b.PET_annual - b.precip_annual, zero(FT))
+        if "PET_30d" in in_state && "water_30d" in in_state && !isnothing(dates)
+            surface_space = axes(b.LAI)
+            deficit = ClimaCore.Fields.zeros(surface_space)
+            for d in dates
+                at = DateTime(year(d), month(d), day(d))
+                PET_month = read_optimal_lai_state(
+                    state_path,
+                    "PET_30d",
+                    surface_space,
+                    dates,
+                    at,
+                )
+                water_month = read_optimal_lai_state(
+                    state_path,
+                    "water_30d",
+                    surface_space,
+                    dates,
+                    at,
+                )
+                @. deficit += max(PET_month - water_month, zero(FT))
+            end
+            scale = FT(365 / (30 * length(dates)))
+            @. b.deficit_annual =
+                ifelse(isnan(deficit), b.deficit_annual, deficit * scale)
+        end
+    end
+    if !("storage_index" in in_state)
+        @. b.storage_index = ClimaLand.Canopy.storage_index(
+            b.PET_annual,
+            b.precip_annual,
+            b.deficit_annual,
+        )
+    end
     return nothing
 end
 
@@ -801,10 +867,8 @@ This allocates, and should only be used for initialization.
 """
 function root_weighted_soil_potential(ψ_soil, land)
     z = land.soil.domain.fields.z
-    root_weight = @. ClimaLand.Canopy.root_distribution(
-        z,
-        land.canopy.biomass.rooting_depth,
-    )
+    rooting_depth = ClimaLand.Canopy.initial_rooting_depth(land.canopy.biomass)
+    root_weight = @. ClimaLand.Canopy.root_distribution(z, rooting_depth)
     norm = ClimaCore.Fields.zeros(land.soil.domain.space.surface)
     ψ_roots = ClimaCore.Fields.zeros(land.soil.domain.space.surface)
     ClimaCore.Operators.column_integral_definite!(norm, root_weight)
