@@ -88,6 +88,7 @@ core_tests = Dict(
 
     # Integrated LSM tests
     "Integrated LSM unit tests" => @include("integrated/lsms.jl"),
+    "Integrated radiation tests" => @include("integrated/land_radiation.jl"),
 
     "Integrated soil/canopy unit tests" => @include("integrated/soil_canopy_lsm.jl"),
     "Integrated pond/soil LSM tests" => @include("integrated/pond_soil_lsm.jl"),

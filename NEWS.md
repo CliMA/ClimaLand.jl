@@ -8,6 +8,9 @@ main
   parameter `pmodel_growth_temperature_timescale`), used wherever Vcmax and Jmax are converted to or
   from 25 °C.
   PR [#2001](https://github.com/CliMA/ClimaLand.jl/pull/2001)
+- ![][badge-🐛bugfix] `set_eff_land_radiation_properties!` now evaluates
+  `p.α_sfc` as the mean of the PAR and NIR canopy/ground reflectance factors
+  when `SW_d <= eps(FT)` instead of returning `0` at night.
 - ![][badge-✨feature] Add `Soil.Runoff.get_total_runoff`, which returns the total (surface
   plus subsurface) soil runoff as a lazy broadcast. The `tr` and `twsa` diagnostics and the
   `LandModel` water budget (`conservation = true`) use it, so `twsa` also works with
