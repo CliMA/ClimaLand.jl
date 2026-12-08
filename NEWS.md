@@ -8,6 +8,7 @@ main
   with the annual potential evaporation and the storage index of Schenk and Jackson
   (2009), weighted by the tree share. Pass `rooting_depth = ClimateRootingDepth{FT}(toml_dict)`;
   the default is unchanged. New diagnostic `rootd`.
+  PR [#2008](https://github.com/CliMA/ClimaLand.jl/pull/2008)
 - ![][badge-✨feature] Add `Soil.Runoff.get_total_runoff`, which returns the total (surface
   plus subsurface) soil runoff as a lazy broadcast. The `tr` and `twsa` diagnostics and the
   `LandModel` water budget (`conservation = true`) use it, so `twsa` also works with
