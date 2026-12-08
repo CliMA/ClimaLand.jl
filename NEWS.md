@@ -2,6 +2,12 @@ ClimaLand.jl Release Notes
 ========================
 main
 ----
+- ![][badge-✨feature] Add `ClimateRootingDepth`, an opt-in rooting depth of
+  `ZhouOptimalLAIModel` (and so of `PrognosticCarbonModel`) that follows the simulated
+  climate and tree share rather than the CLM map: the D95 of trees and grasses rises
+  with the annual potential evaporation and the storage index of Schenk and Jackson
+  (2009), weighted by the tree share. Pass `rooting_depth = ClimateRootingDepth{FT}(toml_dict)`;
+  the default is unchanged. New diagnostic `rootd`.
 - ![][badge-🔥behavioralΔ] Add perched water table; change runoff parameters; start from fresh set of spun up IC
   PR [#2009](https://github.com/CliMA/ClimaLand.jl/pull/2009)
 - ![][badge-🔥behavioralΔ] `make_set_initial_state_from_era5land` now sets the

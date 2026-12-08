@@ -492,7 +492,9 @@ water constraints. LAI is prognostic, in `Y.canopy.biomass.LAI`, and is mirrored
 - `SAI`: Stem area index (m^2 m^-2): prescribed (scalar or Field), or
   `AreaIndexFromMaxLAI` to follow the model's seasonal maximum LAI and tree share
 - `RAI`: Root area index (m^2 m^-2), prescribed or `AreaIndexFromMaxLAI` like `SAI`
-- `rooting_depth`: Rooting depth parameter (m) - a characteristic depth below which 1/e of the root mass lies
+- `rooting_depth`: Rooting depth parameter (m) - a characteristic depth below which 1/e of the root mass lies:
+  prescribed (scalar or Field), or `ClimateRootingDepth` to compute it from the simulated
+  climate and tree share (`climate_rooting_depth`)
 - `height`: Canopy height (m) - can be scalar (uniform) or spatially-varying Field
 - `tree_share`: Tree share of the vegetation (dimensionless), which sets the unit cost of
   leaves (`leaf_cost`): prescribed (scalar or Field), or `ClimateTreeShare()` to
@@ -510,7 +512,7 @@ struct ZhouOptimalLAIModel{
     OLPT <: OptimalLAIParameters{FT},
     SA <: Union{FT, ClimaCore.Fields.Field, AreaIndexFromMaxLAI{FT}},
     RA <: Union{FT, ClimaCore.Fields.Field, AreaIndexFromMaxLAI{FT}},
-    RDTH <: Union{FT, ClimaCore.Fields.Field},
+    RDTH <: Union{FT, ClimaCore.Fields.Field, ClimateRootingDepth{FT}},
     HTH <: Union{FT, ClimaCore.Fields.Field},
     TSH <: Union{FT, ClimaCore.Fields.Field, ClimateTreeShare},
     CL <: Union{Nothing, CroplandLAI},
@@ -522,7 +524,7 @@ struct ZhouOptimalLAIModel{
     SAI::SA
     "Root area index (m^2 m^-2): a scalar or Field, or `AreaIndexFromMaxLAI`"
     RAI::RA
-    "Rooting depth parameter (m)"
+    "Rooting depth parameter (m): a scalar or Field, or `ClimateRootingDepth`"
     rooting_depth::RDTH
     "Canopy height (m) - can be scalar (uniform) or spatially-varying Field"
     height::HTH
@@ -555,7 +557,8 @@ Outer constructor for the ZhouOptimalLAIModel struct.
   `AreaIndexFromMaxLAI` to follow the model's seasonal maximum LAI and tree share
 - `RAI`: Root area index (m^2 m^-2); scalar or spatially-varying Field, or
   `AreaIndexFromMaxLAI`
-- `rooting_depth`: Rooting depth parameter (m)
+- `rooting_depth`: Rooting depth parameter (m); scalar or spatially-varying Field, or
+  `ClimateRootingDepth` to compute it from the simulated climate and tree share
 - `height`: Canopy height (m) - can be scalar or spatially-varying Field
 - `tree_share`: Tree share of the vegetation (dimensionless), which weights the unit
   cost of leaves between `z_tree` and `z_grass`; scalar or spatially-varying Field, or
@@ -595,6 +598,9 @@ PET; the yearly sums of the degree-days (`degree_days`), of the days (`warm_days
 of the maintenance load (`maintenance_days`, see `leaf_cost_scale`) above freezing; and
 their `age`, the time since the start. The yearly ones average all of their history
 until it reaches τ_long, so they hardly depend on their initial values.
+
+With a `ClimateRootingDepth`, two more carry the climate the rooting depth responds to
+(`rooting_depth_time_integrated_variables`).
 """
 function ZhouOptimalLAIModel{FT}(
     parameters::OptimalLAIParameters{FT};
@@ -714,7 +720,16 @@ function ZhouOptimalLAIModel{FT}(
             reduction = ClimaLand.TimeIntegral(),
         ),
     )
-    tiv = ClimaLand.time_integrated_variables(base_tivs..., climate_tivs...)
+    root_tivs = rooting_depth_time_integrated_variables(
+        rooting_depth,
+        year,
+        tau_long_term,
+    )
+    tiv = ClimaLand.time_integrated_variables(
+        base_tivs...,
+        climate_tivs...,
+        root_tivs...,
+    )
     return ZhouOptimalLAIModel{
         FT,
         typeof(parameters),
@@ -756,11 +771,12 @@ Defines the auxiliary variables for the ZhouOptimalLAIModel:
 - `LAI_max`: seasonal maximum LAI (m^2 m^-2) of Zhou et al. (2025), which sets and caps
   the steady-state LAI, the leaf area trees retain and the stem and root area indices
   of `AreaIndexFromMaxLAI`
+- `rooting_depth`: with a `ClimateRootingDepth`, the rooting depth (m) it computes
 
-`GSL`, `vpd_gs`, `f0`, `composition` and `LAI_max` are derived in `update_plant_area_indices!`
-from the trailing totals in `Y`. With cropland, `crop_LAI` is the leaf area index of the
-crops at the current time, per area of cropland (m^2 m^-2), whereas `area_index` is per
-area of the whole cell.
+`GSL`, `vpd_gs`, `f0`, `composition`, `LAI_max` and `rooting_depth` are derived in
+`update_plant_area_indices!` from the trailing totals in `Y`. With cropland, `crop_LAI`
+is the leaf area index of the crops at the current time, per area of cropland
+(m^2 m^-2), whereas `area_index` is per area of the whole cell.
 """
 ClimaLand.auxiliary_vars(model::ZhouOptimalLAIModel) = (
     :area_index,
@@ -772,6 +788,7 @@ ClimaLand.auxiliary_vars(model::ZhouOptimalLAIModel) = (
     :composition,
     :LAI_max,
     :lai_prev,
+    rooting_depth_auxiliary_vars(model.rooting_depth)...,
     cropland_vars(model.cropland)...,
 )
 ClimaLand.auxiliary_types(model::ZhouOptimalLAIModel{FT}) where {FT} = (
@@ -784,6 +801,7 @@ ClimaLand.auxiliary_types(model::ZhouOptimalLAIModel{FT}) where {FT} = (
     NamedTuple{(:tree, :c3_grass, :c4_grass), NTuple{3, FT}},
     FT,
     FT,
+    map(_ -> FT, rooting_depth_auxiliary_vars(model.rooting_depth))...,
     map(_ -> FT, cropland_vars(model.cropland))...,
 )
 ClimaLand.auxiliary_domain_names(model::ZhouOptimalLAIModel) = (
@@ -796,6 +814,7 @@ ClimaLand.auxiliary_domain_names(model::ZhouOptimalLAIModel) = (
     :surface,
     :surface,
     :surface,
+    map(_ -> :surface, rooting_depth_auxiliary_vars(model.rooting_depth))...,
     map(_ -> :surface, cropland_vars(model.cropland))...,
 )
 
@@ -822,7 +841,8 @@ Updates the optimal-LAI cache from the prognostic state in `Y`: derives `f0`, `v
 and `GSL` from the trailing climate totals; sets the canopy `composition` (tree, C3
 grass, C4 grass shares) from the C3/C4 competition on the trailing per-pathway
 potential GPP (`A0c3_annual`, `A0c4_annual`) and realized C3 GPP (`GPPc3_annual`), or
-the climate tree share; sets the seasonal maximum LAI `LAI_max`
+the climate tree share; with a `ClimateRootingDepth`, sets the rooting depth
+(`set_rooting_depth!`); sets the seasonal maximum LAI `LAI_max`
 (`set_max_leaf_area_index!`); sets the leaf area index used by the rest of the canopy
 from the prognostic `LAI` and the canopy trees retain (`set_leaf_area_index!`), and
 SAI and RAI (`set_area_index!`); with cropland, weights them with those of the crops
@@ -856,6 +876,7 @@ function update_plant_area_indices!(
     )
     @. p.canopy.biomass.GSL = b.growing_days
     update_composition!(p, Y, component.tree_share, component, canopy)
+    set_rooting_depth!(p, Y, component.rooting_depth, component, canopy)
     set_max_leaf_area_index!(p, Y, component, canopy)
     set_leaf_area_index!(p, Y, component)
     tree = leaf_cost_tree_share(component.tree_share, p)
@@ -1366,11 +1387,134 @@ function ClimaLand.make_compute_exp_tendency(
             b.age,
             tivs.maintenance_days.reduction,
         )
+        rooting_depth_tendency!(
+            dY,
+            Y,
+            component.rooting_depth,
+            tivs,
+            30 * seconds_per_day,
+        )
         @. dY.canopy.biomass.age =
             apply_time_reduction(one(FT), b.age, tivs.age.reduction)
     end
     return compute_exp_tendency!
 end
+
+#####################################################################
+# Rooting depth of ZhouOptimalLAIModel
+#####################################################################
+
+"""
+    rooting_depth_time_integrated_variables(rooting_depth, year, τ_long)
+
+The time integrated variables a rooting depth of `ZhouOptimalLAIModel` needs: none for
+a prescribed depth. A `ClimateRootingDepth` needs two, in mol m^-2 of water:
+- `deficit_annual`, the yearly total of the dry-season water deficit, the positive part
+  of the 30-day PET minus the 30-day water input (`PET_30d - water_30d`) spread over
+  30 days, a 1-year `RunningSum` like `PET_annual`;
+- `storage_index`, a `RunningMean` over `τ_long` of the storage index of the yearly
+  totals (`storage_index`), so that the depth follows the climate of the last years
+  rather than the seasonal cycle of the yearly totals.
+"""
+rooting_depth_time_integrated_variables(rooting_depth, year, τ_long) = ()
+rooting_depth_time_integrated_variables(
+    ::ClimateRootingDepth{FT},
+    year,
+    τ_long,
+) where {FT} = (
+    ClimaLand.TimeIntegratedVariable{FT}(;
+        name = :deficit_annual,
+        reduction = ClimaLand.RunningSum(year, τ_long),
+    ),
+    ClimaLand.TimeIntegratedVariable{FT}(;
+        name = :storage_index,
+        reduction = ClimaLand.RunningMean(τ_long),
+    ),
+)
+
+"""
+    rooting_depth_auxiliary_vars(rooting_depth)
+
+The cache variables of a rooting depth of `ZhouOptimalLAIModel`: none for a prescribed
+depth, and the computed depth `rooting_depth` (m) for a `ClimateRootingDepth`.
+"""
+rooting_depth_auxiliary_vars(rooting_depth) = ()
+rooting_depth_auxiliary_vars(::ClimateRootingDepth) = (:rooting_depth,)
+
+"""
+    rooting_depth_tendency!(dY, Y, rooting_depth, tivs, month)
+
+Tendencies of the time integrated variables of `rooting_depth`
+(`rooting_depth_time_integrated_variables`), with `month` the 30-day window (s) of
+`PET_30d` and `water_30d`; none for a prescribed depth.
+"""
+rooting_depth_tendency!(dY, Y, rooting_depth, tivs, month) = nothing
+function rooting_depth_tendency!(dY, Y, ::ClimateRootingDepth, tivs, month)
+    b = Y.canopy.biomass
+    @. dY.canopy.biomass.deficit_annual = growing_running_sum_tendency(
+        max(b.PET_30d - b.water_30d, zero(b.PET_30d)) / month,
+        b.deficit_annual,
+        b.age,
+        tivs.deficit_annual.reduction,
+    )
+    @. dY.canopy.biomass.storage_index = apply_time_reduction(
+        storage_index(b.PET_annual, b.precip_annual, b.deficit_annual),
+        b.storage_index,
+        tivs.storage_index.reduction,
+    )
+    return nothing
+end
+
+"""
+    set_rooting_depth!(p, Y, rooting_depth, component::ZhouOptimalLAIModel, canopy)
+
+With a `ClimateRootingDepth`, sets `p.canopy.biomass.rooting_depth` (m) from the annual
+PET and the storage index in `Y` and the tree share that sets the leaf cost
+(`climate_rooting_depth`); a prescribed depth needs nothing.
+"""
+set_rooting_depth!(p, Y, rooting_depth, component, canopy) = nothing
+function set_rooting_depth!(
+    p,
+    Y,
+    model::ClimateRootingDepth,
+    component::ZhouOptimalLAIModel,
+    canopy,
+)
+    ρ_m_liq = LP.ρ_m_liq(canopy.earth_param_set) # mol m^-3
+    b = Y.canopy.biomass
+    tree = leaf_cost_tree_share(component.tree_share, p)
+    @. p.canopy.biomass.rooting_depth = climate_rooting_depth(
+        b.PET_annual / ρ_m_liq,
+        b.storage_index / ρ_m_liq,
+        tree,
+        model,
+    )
+    return nothing
+end
+
+"""
+    get_rooting_depth(p, biomass)
+
+Rooting depth (m) of the biomass model `biomass`, the e-folding depth of
+`root_distribution`: the prescribed scalar or Field, or the depth in the cache with a
+`ClimateRootingDepth`.
+"""
+get_rooting_depth(p, biomass::AbstractBiomassModel) =
+    rooting_depth_value(p, biomass.rooting_depth)
+rooting_depth_value(p, rooting_depth) = rooting_depth
+rooting_depth_value(p, ::ClimateRootingDepth) = p.canopy.biomass.rooting_depth
+
+"""
+    initial_rooting_depth(biomass)
+
+Rooting depth (m) of the biomass model `biomass` before its cache is set, for the
+initial plant water: the prescribed one, or, with a `ClimateRootingDepth`, the e-folding
+depth of its minimum D95.
+"""
+initial_rooting_depth(biomass::AbstractBiomassModel) =
+    initial_rooting_depth(biomass.rooting_depth)
+initial_rooting_depth(rooting_depth) = rooting_depth
+initial_rooting_depth(model::ClimateRootingDepth) = model.D95_min / 3
 
 #####################################################################
 # PrognosticCarbonModel - live carbon pools wrapping an LAI model
