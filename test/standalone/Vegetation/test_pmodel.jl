@@ -484,6 +484,89 @@ end
     end
 end
 
+@testset "Growth temperature of the entropy term" begin
+    for FT in (Float32, Float64)
+        toml_dict = LP.create_toml_dict(FT)
+        constants = PModelConstants(toml_dict)
+        parameters = PModelParameters(
+            Dict{String, Any}(
+                "beta" => 146,
+                "kphio" => 0.087,
+                "do_ftemp_kphio" => true,
+            ),
+            FT,
+        )
+        T_canopy = FT(303)
+        P_air = FT(95000)
+        VPD = FT(1500)
+        ca = FT(4e-4)
+        APAR = FT(1e-3)
+        args = (parameters, constants, T_canopy, P_air, VPD, ca, FT(1), APAR)
+        inst_args = (
+            FT(1),
+            P_air,
+            VPD,
+            ca,
+            T_canopy,
+            APAR,
+            FT(1),
+            parameters,
+            constants,
+        )
+        # by default the growth temperature is the canopy temperature, as in rpmodel
+        opt = compute_optimal_capacities(args...)
+        @test opt === compute_optimal_capacities(args..., T_canopy)
+        inst = ClimaLand.Canopy.compute_blended_pmodel_photosynthesis(
+            opt,
+            inst_args...,
+        )
+        @test inst === ClimaLand.Canopy.compute_blended_pmodel_photosynthesis(
+            opt,
+            inst_args...,
+            T_canopy,
+        )
+        Vcmax_factor(T, T_g) = ClimaLand.Canopy.inst_temp_scaling(
+            T,
+            T_g,
+            constants.To,
+            constants.Ha_Vcmax,
+            constants.Hd_Vcmax,
+            constants.aS_Vcmax,
+            constants.bS_Vcmax,
+            constants.R,
+        )
+        # the scaling is 1 at 25 °C whatever the growth temperature
+        for T_g in FT.((260, 273.15, 290, 310))
+            @test Vcmax_factor(constants.To, T_g) ≈ 1
+        end
+        # the growth temperature changes only the conversion to 25 °C: the optimal
+        # Vcmax at the canopy temperature is the same, with no clamp on cold growth
+        # temperatures, and the round trip returns the same assimilation
+        for T_g in FT.((268.15, 290))
+            opt_g = compute_optimal_capacities(args..., T_g)
+            @test !(opt_g.Vcmax25_c3 ≈ opt.Vcmax25_c3)
+            @test opt_g.Vcmax25_c3 * Vcmax_factor(T_canopy, T_g) ≈
+                  opt.Vcmax25_c3 * Vcmax_factor(T_canopy, T_canopy)
+            inst_g = ClimaLand.Canopy.compute_blended_pmodel_photosynthesis(
+                opt_g,
+                inst_args...,
+                T_g,
+            )
+            @test inst_g.GPP ≈ inst.GPP
+            @test inst_g.gs_co2 ≈ inst.gs_co2
+        end
+    end
+
+    FT = Float64
+    toml_dict = LP.create_toml_dict(FT)
+    domain = Point(; z_sfc = FT(0), longlat = (FT(-92.2), FT(38.7)))
+    model = PModel{FT}(domain, toml_dict)
+    @test ClimaLand.prognostic_vars(model) == (:acclimated, :T_growth)
+    @test model.constants.τ_growth == 30 * 86400
+    @test model.time_integrated_vars.T_growth.reduction.τ ==
+          model.constants.τ_growth
+end
+
 function setup_and_initialize_model(
     ::Type{FT},
     domain,
@@ -667,4 +750,95 @@ end
     @test isequal(parent(GPP_weighted), parent(GPP_half))
     @test isequal(parent(Rd_weighted), parent(Rd_half))
     @test isequal(parent(gs_weighted), parent(gs_half))
+end
+
+@testset "Growth temperature state" begin
+    # Same setup as the Binarize tests, which skip on GPU
+    ClimaComms.device() isa ClimaComms.CUDADevice && return
+    FT = Float32
+    domain = ClimaLand.Domains.global_box_domain(
+        FT;
+        mask_threshold = FT(0.99),
+        nelements = (10, 20, 15),
+    )
+    toml_dict = LP.create_toml_dict(FT)
+    Y, p, land = setup_and_initialize_model(
+        FT,
+        domain,
+        toml_dict;
+        fractional_c3 = ones(domain.space.surface),
+        binarize = false,
+    )
+    model = land.canopy.photosynthesis
+    T_growth = Y.canopy.photosynthesis.T_growth
+    # broadcasts skip the ocean columns of the masked domain
+    active = Array(parent(domain.space.surface.grid.mask.is_active))[:] .== 1
+    on_land(x) = Array(parent(x))[:][active]
+    # the growth temperature starts at the initial air temperature
+    @test on_land(T_growth) == on_land(p.drivers.T)
+
+    # and relaxes toward the air temperature on its timescale
+    T_growth .= p.drivers.T .- FT(5)
+    dY = similar(Y)
+    tendency! = ClimaLand.make_compute_exp_tendency(model, land.canopy)
+    tendency!(dY, Y, p, 0.0)
+    @test all(
+        isapprox.(
+            on_land(dY.canopy.photosynthesis.T_growth),
+            FT(5) / model.constants.τ_growth;
+            rtol = FT(1e-3),
+        ),
+    )
+
+    # the canopy update converts the capacities with the growth temperature
+    ClimaLand.Canopy.update_photosynthesis!(p, Y, model, land.canopy)
+    (; parameters, constants) = model
+    thermo_params = LP.thermodynamic_parameters(land.canopy.earth_param_set)
+    fAPAR = ClimaLand.Canopy.leaf_fAPAR(p)
+    APAR = @. ClimaLand.Canopy.compute_APAR_canopy_moles(
+        fAPAR,
+        p.canopy.radiative_transfer.par_d,
+        land.canopy.radiative_transfer.parameters.λ_γ_PAR,
+        constants.lightspeed,
+        constants.planck_h,
+        constants.N_a,
+    )
+    (; T, P, q, c_co2) = p.drivers
+    T_canopy = Y.canopy.energy.T
+    optimal(T_g) = @. compute_optimal_capacities(
+        parameters,
+        constants,
+        thermo_params,
+        T_canopy,
+        T,
+        P,
+        q,
+        c_co2,
+        FT(1),
+        APAR,
+        T_g,
+    )
+    Vcmax25 = on_land(p.canopy.photosynthesis.optimal.Vcmax25_c3)
+    @test Vcmax25 == on_land(optimal(T_growth).Vcmax25_c3)
+    @test Vcmax25 != on_land(optimal(T_canopy).Vcmax25_c3)
+    instantaneous = @. ClimaLand.Canopy.compute_blended_pmodel_photosynthesis(
+        Y.canopy.photosynthesis.acclimated,
+        FT(1),
+        P,
+        T,
+        q,
+        c_co2,
+        T_canopy,
+        APAR,
+        p.canopy.soil_moisture_stress.βm,
+        parameters,
+        constants,
+        thermo_params,
+        T_growth,
+    )
+    for name in (:GPP, :Rd, :An, :gs_co2)
+        @test on_land(
+            getproperty(p.canopy.photosynthesis.instantaneous, name),
+        ) == on_land(getproperty(instantaneous, name))
+    end
 end

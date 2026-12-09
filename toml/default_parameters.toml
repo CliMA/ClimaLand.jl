@@ -704,6 +704,12 @@ type = "float"
 description = "Slope term for dS in Jmax deactivation factor (J K^-2 mol^-1)."
 tag = "PModelConstants"
 
+["pmodel_growth_temperature_timescale"]
+value = 2592000
+type = "float"
+description = "Timescale (s) of the running mean of the air temperature that defines the growth temperature in the Kattge & Knorr (2007) entropy terms of Vcmax and Jmax: 30 days, for their 'average ambient temperature during the preceding month'."
+tag = "PModelConstants"
+
 ["pmodel_oi"]
 value = 0.2095
 type = "float"

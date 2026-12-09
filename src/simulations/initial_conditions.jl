@@ -752,6 +752,8 @@ zero as well, and no phantom canopy respiration is carried into the run.
 
 An alternative to this approach is to initialize the initial optimal values to some reasonable values
 based on a spun-up simulation.
+
+The growth temperature starts at the initial air temperature.
 """
 function set_canopy_component_initial_conditions!(
     Y,
@@ -774,6 +776,7 @@ function set_canopy_component_initial_conditions!(
     APAR_canopy_moles =
         hasproperty(p, :lake_fraction) ? FT(1e-3) .* (1 .- p.lake_fraction) :
         FT(1e-3)
+    Y.canopy.photosynthesis.T_growth .= T_air
     @. Y.canopy.photosynthesis.acclimated =
         ClimaLand.Canopy.compute_optimal_capacities(
             parameters,
@@ -786,6 +789,7 @@ function set_canopy_component_initial_conditions!(
             c_co2_air,
             βm,
             APAR_canopy_moles,
+            Y.canopy.photosynthesis.T_growth,
         )
 
     return nothing

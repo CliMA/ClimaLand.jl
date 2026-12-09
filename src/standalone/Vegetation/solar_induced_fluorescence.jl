@@ -102,6 +102,7 @@ function update_SIF!(
         sif_parameters,
         photosynthesis_model.parameters,
         photosynthesis_model.constants,
+        Y.canopy.photosynthesis.T_growth,
     )
 end
 
@@ -214,6 +215,7 @@ end
         sif_parameters::SIFParameters{FT},
         pmodel_parameters::PModelParameters{FT},
         pmodel_constants::PModelConstants{FT},
+        T_growth::FT = Tc,
     ) where {FT}
     
 Computes the Solar Induced Fluorescence (SIF) at 755 nm in W/m^2 using the Lee et al. 2015 model,
@@ -226,7 +228,8 @@ a single PFT is present and hence does not need to know a fractional C3/C4 value
 This takes as parameters `APAR` for the canopy (absorbed photosynthetically active radiation, mol/m^2/s), `Tc`
 (canopy temperature, K), `Vcmax25` and `Jmax25` for c3 and c4 plants (canopy level),`LAI`, leaf area
 index, the C3 fraction of the grid cell, and various parameters: `T_freeze`  and `R`,  `sif_parameters`, `photo_parameters`,
-`photo_constants`.
+`photo_constants`. `T_growth` is the growth temperature (K) of the Kattge & Knorr (2007) entropy
+term (see `compute_optimal_capacities`).
 """
 function compute_SIF_at_a_point_pmodel(
     APAR_canopy_moles::FT,
@@ -241,13 +244,14 @@ function compute_SIF_at_a_point_pmodel(
     sif_parameters::SIFParameters{FT},
     pmodel_parameters::PModelParameters{FT},
     pmodel_constants::PModelConstants{FT},
+    T_growth::FT = Tc,
 ) where {FT}
 
     ϕ0_c3 = c3_intrinsic_quantum_yield(Tc, pmodel_parameters)
     ϕ0_c4 = c4_intrinsic_quantum_yield(Tc, pmodel_parameters)
     inst_temp_scaling_Jmax_factor = inst_temp_scaling(
         Tc,
-        Tc,
+        T_growth,
         pmodel_constants.To,
         pmodel_constants.Ha_Jmax,
         pmodel_constants.Hd_Jmax,

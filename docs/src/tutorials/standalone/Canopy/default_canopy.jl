@@ -80,6 +80,7 @@ function set_ic!(Y, p, t0, model)
         Canopy.inverse_water_retention_curve(retention_model, ψ_leaf_0, ν, S_s)
     Y.canopy.hydraulics.ϑ_l .= Canopy.augmented_liquid_fraction.(ν, S_l_ini)
     evaluate!(Y.canopy.energy.T, atmos.T, t0)
+    evaluate!(Y.canopy.photosynthesis.T_growth, atmos.T, t0)
 end
 
 # Since we'll want to make some plots, let's set up an object to save the
