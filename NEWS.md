@@ -2,6 +2,9 @@ ClimaLand.jl Release Notes
 ========================
 main
 ----
+
+v1.17.0
+----
 - ![][badge-🐛bugfix] P-model: the Kattge & Knorr (2007) entropy terms of Vcmax and Jmax took
   the instantaneous canopy temperature as the growth temperature. The growth temperature is now a
   prognostic 30-day running mean of the air temperature, `Y.canopy.photosynthesis.T_growth` (new
