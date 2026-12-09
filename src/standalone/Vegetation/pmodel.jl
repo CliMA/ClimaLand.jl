@@ -107,6 +107,8 @@ Base.@kwdef struct PModelConstants{FT}
     vpd_ratio_min::FT
     "Maximum ratio of Γ*/ca"
     Γ_ratio_max::FT
+    "Timescale of the running mean of the air temperature that defines the growth temperature (s)"
+    τ_growth::FT
 end
 
 Base.eltype(::PModelParameters{FT}) where {FT} = FT
@@ -137,7 +139,8 @@ Base.broadcastable(x::PModelConstants) = tuple(x)
                     bRd = toml_dict["pmodel_bRd"],
                     fC3 = toml_dict["pmodel_fC3"],
                     vpd_ratio_min = toml_dict["pmodel_vpd_ratio"],
-                    Γ_ratio_max = toml_dict["pmodel_gamma_ratio"]
+                    Γ_ratio_max = toml_dict["pmodel_gamma_ratio"],
+                    τ_growth = toml_dict["pmodel_growth_temperature_timescale"]
                 )
 
 Creates a `PModelConstants` object with default values for the P-model constants.
@@ -165,6 +168,7 @@ function PModelConstants(
     fC3 = toml_dict["pmodel_fC3"],
     vpd_ratio_min = toml_dict["pmodel_vpd_ratio"],
     Γ_ratio_max = toml_dict["pmodel_gamma_ratio"],
+    τ_growth = toml_dict["pmodel_growth_temperature_timescale"],
 )
     # Note: physical constants are not exposed to the user
     FT = CP.float_type(toml_dict)
@@ -197,6 +201,7 @@ function PModelConstants(
         toml_dict["density_liquid_water"],
         vpd_ratio_min,
         Γ_ratio_max,
+        τ_growth,
     )
 end
 
@@ -277,6 +282,10 @@ function PModel{FT}(
             ),
             element_type = _pmodel_capacities_type(FT),
         ),
+        ClimaLand.TimeIntegratedVariable{FT}(;
+            name = :T_growth,
+            reduction = ClimaLand.RunningMean(constants.τ_growth),
+        ),
     )
     return PModel{FT, typeof(parameters), typeof(constants), F, typeof(tiv)}(
         parameters,
@@ -316,10 +325,11 @@ ClimaLand.auxiliary_types(model::PModel{FT}) where {FT} = (
 )
 ClimaLand.auxiliary_domain_names(::PModel) = (:surface, :surface)
 
-# The P-model's prognostic variable is the acclimated optimal capacities, a
-# `RunningMean` time-integrated variable held in `Y` and advanced smoothly by the
-# time-stepper, relaxing toward the instantaneous optimum `p.canopy.photosynthesis.optimal`
-# weighted onto local solar noon (see `make_compute_exp_tendency`).
+# The P-model's prognostic variables are `RunningMean` time-integrated variables held in
+# `Y` and advanced smoothly by the time-stepper (see `make_compute_exp_tendency`): the
+# acclimated optimal capacities, relaxing toward the instantaneous optimum
+# `p.canopy.photosynthesis.optimal` weighted onto local solar noon, and the growth
+# temperature `T_growth`, a running mean of the air temperature.
 
 ClimaLand.prognostic_vars(m::PModel) =
     ClimaLand.time_integrated_prognostic_vars(m.time_integrated_vars)
@@ -492,6 +502,7 @@ end
         ca::FT,
         βm::FT,
         APAR_canopy_moles::FT,
+        T_growth::FT = T_canopy,
     ) where {FT}
 
     compute_optimal_capacities(
@@ -505,6 +516,7 @@ end
         ca::FT,
         βm::FT,
         APAR_canopy_moles::FT,
+        T_growth::FT = T_canopy,
     ) where {FT}
 
 Compute the instantaneous optimal photosynthetic capacities — the sensitivity of
@@ -526,6 +538,9 @@ Args:
 - `ca`: Ambient CO2 concentration (mol/mol).
 - `βm`: Soil moisture stress factor (unitless).
 - `APAR_canopy_moles`: Absorbed photosynthetically active radiation (mol photons m^-2 s^-1).
+- `T_growth`: Growth temperature (K) of the Kattge & Knorr (2007) entropy term, used to
+  convert the optimal Vcmax and Jmax to 25 °C. The model passes its running mean of the air
+  temperature; the default, `T_canopy`, is the convention of rpmodel (Stocker et al., 2020).
 
 Returns:
 - NamedTuple with the instantaneous optimal `ξ`, `Vcmax25`, and `Jmax25` (C3/C4).
@@ -546,6 +561,7 @@ function compute_optimal_capacities(
     ca::FT,
     βm::FT,
     APAR_canopy_moles::FT,
+    T_growth::FT = T_canopy,
 ) where {FT}
     VPD = Thermodynamics.vapor_pressure_deficit(
         thermo_params,
@@ -562,6 +578,7 @@ function compute_optimal_capacities(
         ca,
         βm,
         APAR_canopy_moles,
+        T_growth,
     )
 end
 
@@ -574,6 +591,7 @@ function compute_optimal_capacities(
     ca::FT,
     βm::FT,
     APAR_canopy_moles::FT,
+    T_growth::FT = T_canopy,
 ) where {FT}
     # Unpack parameters
     (; cstar, β_c3, β_c4) = parameters
@@ -642,7 +660,7 @@ function compute_optimal_capacities(
 
     inst_temp_scaling_factor_Vcmax = inst_temp_scaling(
         T_canopy,
-        T_canopy,
+        T_growth,
         To,
         Ha_Vcmax,
         Hd_Vcmax,
@@ -659,7 +677,7 @@ function compute_optimal_capacities(
         βm * 4 * ϕ0_c4 * APAR_canopy_moles * L_c4/sqrt(1 - (βm*L_c4)^FT(2))
     inst_temp_scaling_factor_Jmax = inst_temp_scaling(
         T_canopy,
-        T_canopy,
+        T_growth,
         To,
         Ha_Jmax,
         Hd_Jmax,
@@ -732,6 +750,15 @@ daily mean, so weighting reshapes the sub-daily forcing without changing the
 acclimation timescale `τ`: `α = 1` (τ = 1 day) gives fast acclimation and `α → 0`
 (τ → ∞) freezes the acclimated capacities. Because they live in `Y`, the acclimation
 is advanced smoothly by the time-stepper and is checkpoint/restart-safe.
+
+The growth temperature `Y.canopy.photosynthesis.T_growth` relaxes toward the air
+temperature over `constants.τ_growth`, without the noon weighting:
+
+    dT_growth/dt = (T_air - T_growth) / τ_growth.
+
+Kattge & Knorr (2007) define the growth temperature as the plants' average ambient
+temperature during the preceding month, and CLM5 uses a running mean of the air
+temperature (over 10 days) in the same entropy term.
 """
 function ClimaLand.make_compute_exp_tendency(
     component::PModel{FT},
@@ -757,6 +784,7 @@ function ClimaLand.make_compute_exp_tendency(
         nothing
     end
     ω = FT(2π) / seconds_in_a_day
+    growth_reduction = component.time_integrated_vars.T_growth.reduction
     function compute_exp_tendency!(dY, Y, p, t)
         tod = _seconds_of_day_utc(t, start_date, FT)
         @. dY.canopy.photosynthesis.acclimated =
@@ -765,6 +793,11 @@ function ClimaLand.make_compute_exp_tendency(
                 Y.canopy.photosynthesis.acclimated,
                 reduction,
             ) * (exp(κ * (cos(ω * (tod - local_noon)) - 1)) * inv_norm)
+        @. dY.canopy.photosynthesis.T_growth = apply_time_reduction(
+            p.drivers.T,
+            Y.canopy.photosynthesis.T_growth,
+            growth_reduction,
+        )
     end
     return compute_exp_tendency!
 end
@@ -805,6 +838,7 @@ function update_photosynthesis!(p, Y, model::PModel{FT}, canopy) where {FT}
     # acclimate slowly to light, temperature, VPD, and CO2. The water stress
     # βm acts instantaneously on assimilation and conductance below (Stocker
     # et al., 2020), so that stomata close as soon as the water supply fails.
+    T_growth = Y.canopy.photosynthesis.T_growth
     @. p.canopy.photosynthesis.optimal = compute_optimal_capacities(
         parameters,
         constants,
@@ -816,6 +850,7 @@ function update_photosynthesis!(p, Y, model::PModel{FT}, canopy) where {FT}
         c_co2_air,
         FT(1),
         APAR_canopy_moles,
+        T_growth,
     )
 
     fractional_c3 = get_fractional_c3(p, canopy)
@@ -833,6 +868,7 @@ function update_photosynthesis!(p, Y, model::PModel{FT}, canopy) where {FT}
             parameters,
             constants,
             thermo_params,
+            T_growth,
         )
 end
 
@@ -851,6 +887,7 @@ function compute_blended_pmodel_photosynthesis(
     parameters,
     constants,
     thermo_params,
+    T_growth::FT = T_canopy,
 ) where {FT}
 
     VPD = Thermodynamics.vapor_pressure_deficit(
@@ -870,6 +907,7 @@ function compute_blended_pmodel_photosynthesis(
         βm,
         parameters,
         constants,
+        T_growth,
     )
 end
 
@@ -884,6 +922,7 @@ function compute_blended_pmodel_photosynthesis(
     βm::FT,
     parameters,
     constants,
+    T_growth::FT = T_canopy,
 ) where {FT}
     (; Vcmax25_c3, Vcmax25_c4, Jmax25_c3, Jmax25_c4, ξ_c3, ξ_c4) = acclimated
     ca_pp = c_co2_air * P_air # partial pressure of co2
@@ -926,7 +965,7 @@ function compute_blended_pmodel_photosynthesis(
     # temperature to get the instantaneous Vcmax and Jmax, and the assimilation rates
     inst_temp_scaling_Jmax_factor = inst_temp_scaling(
         T_canopy,
-        T_canopy,
+        T_growth,
         constants.To,
         constants.Ha_Jmax,
         constants.Hd_Jmax,
@@ -949,7 +988,7 @@ function compute_blended_pmodel_photosynthesis(
 
     inst_temp_scaling_Vcmax_factor = inst_temp_scaling(
         T_canopy,
-        T_canopy,
+        T_growth,
         constants.To,
         constants.Ha_Vcmax,
         constants.Hd_Vcmax,
@@ -1054,7 +1093,7 @@ function compute_Jmax_canopy(Y, p, canopy, m::PModel) # used internally to pmode
     inst_temp_scaling_factor = @. lazy(
         inst_temp_scaling(
             T_canopy,
-            T_canopy,
+            Y.canopy.photosynthesis.T_growth,
             constants.To,
             constants.Ha_Jmax,
             constants.Hd_Jmax,

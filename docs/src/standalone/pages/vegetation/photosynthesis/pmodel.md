@@ -35,7 +35,13 @@ At every model timestep, the latest optimal values $V_{c\max 25}^{\mathrm{opt}}$
 ```math
 V_{c\max}^{\mathrm{opt}} = V_{c\max 25}^{\mathrm{opt}} \cdot \underbrace{ \exp \left( \dfrac{\Delta H_{a}(T - T_{0})}{T_{0} TR} \right) }_{ \text{activation (Arrhenius)} } \cdot \underbrace{ \dfrac{1 + e^{(T_{0}\Delta S - \Delta H_{d})/RT_{0}}}{1 + e^{(T\Delta S - \Delta H_{d})/RT}}  }_{ \text{deactivation} }
 ```
-where $\Delta H_{a}$, $\Delta H_{d}$ are standard enthalpies of activation and deactivation, $T_{0} = 298.15$ K is the reference temperature, and $\Delta S$ is the entropy change in deactivation. The acclimated $\xi^\mathrm{opt}$ is used to compute the instantaneous intercellular CO2 concentration $c_{i}$
+where $\Delta H_{a}$, $\Delta H_{d}$ are standard enthalpies of activation and deactivation, $T_{0} = 298.15$ K is the reference temperature, and $\Delta S$ is the entropy change in deactivation. Following Kattge & Knorr (2007), the entropy depends on the growth temperature of the plants, their average ambient temperature during the preceding month: $\Delta S = a_{S} - b_{S} (T_{g} - 273.15)$, with $T_{g}$ in K, so that $T_{g} - 273.15$ is the growth temperature in °C used in their fit. The growth temperature $T_{g}$ is prognostic, in `Y.canopy.photosynthesis.T_growth`, a running mean of the air temperature $T_{a}$
+```math
+\tau_{g} \dfrac{dT_{g}}{dt} = T_{a} - T_{g}
+```
+with $\tau_{g} = 30$ days (`pmodel_growth_temperature_timescale`). The same $T_{g}$ converts the optimal capacities to 25 °C and the acclimated capacities back to the canopy temperature $T$.
+
+The acclimated $\xi^\mathrm{opt}$ is used to compute the instantaneous intercellular CO2 concentration $c_{i}$
 ```math
 c_{i} =\dfrac{ \xi^\mathrm{opt} c_{a} + \Gamma^* \sqrt{ \max(D,0) }}{\xi^\mathrm{opt} + \sqrt{ \max(D,0) }}
 ```
@@ -55,6 +61,8 @@ g_{s} = \dfrac{D_{H_{2}O}}{D_{CO_{2}}} \dfrac{A_{n}}{c_{a}- c_{i}}
 where $\dfrac{D_{H_{2}O}}{D_{CO_{2}}} \approx 1.6$ is treated as a constant (`Drel`) in our model. 
 ## Citations
 Chen, J.-L., Reynolds, J. F., Harley, P. C. & Tenhunen, J. D. Coordination theory of leaf nitrogen distribution in a canopy. Oecologia 93, 63–69 (1993)
+
+Kattge, J., & Knorr, W. (2007). Temperature acclimation in a biochemical model of photosynthesis: a reanalysis of data from 36 species. _Plant, Cell & Environment_, 30, 1176–1190. [https://doi.org/10.1111/j.1365-3040.2007.01690.x](https://doi.org/10.1111/j.1365-3040.2007.01690.x)
 
 Mengoli, G., Agustí-Panareda, A., Boussetta, S., Harrison, S. P., Trotta, C., & Prentice, I. C. (2022). Ecosystem photosynthesis in land-surface models: A first-principles approach incorporating acclimation. _Journal of Advances in Modeling Earth Systems_, 14, e2021MS002767. [https://doi.org/10.1029/2021MS002767](https://doi.org/10.1029/2021MS002767)
 

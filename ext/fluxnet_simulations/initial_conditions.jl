@@ -294,6 +294,7 @@ function set_fluxnet_ic!(
         )
         βm = FT(1)
         APAR_canopy_moles = FT(1e-3) # mol/m^2/s, from 1000 μmol/m^2/s
+        Y.canopy.photosynthesis.T_growth .= FT(T_air_0)
         @. Y.canopy.photosynthesis.acclimated = compute_optimal_capacities(
             model.photosynthesis.parameters,
             model.photosynthesis.constants,
@@ -303,6 +304,7 @@ function set_fluxnet_ic!(
             FT(c_co2_0),
             βm,
             APAR_canopy_moles,
+            FT(T_air_0),
         )
     end
 
