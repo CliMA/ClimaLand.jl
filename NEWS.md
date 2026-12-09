@@ -2,6 +2,13 @@ ClimaLand.jl Release Notes
 ========================
 main
 ----
+- ![][badge-🐛bugfix] `AutotrophicRespirationModel` counted the leaf dark respiration `Rd`
+  twice. Growth respiration is now a fraction of the GPP left after maintenance respiration,
+  `Rel * max(GPP - Rpm, 0)` (Clark et al. 2011, Eq. 41), instead of the net assimilation
+  `GPP - Rd` minus `Rpm`, which already contains `Rd`; plant respiration rises by `Rel * Rd`.
+  The Q10 factor of the maintenance respiration now scales only the root and stem terms, since
+  `Rd` has its own temperature response (no change at the default Q10 = 1).
+  PR [#2000](https://github.com/CliMA/ClimaLand.jl/pull/2000)
 
 v1.17.0
 ----
