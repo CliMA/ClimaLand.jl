@@ -1,15 +1,28 @@
 """
     set_eff_land_radiation_properties!(p, earth_param_set)
 
-Sets the values of the effective land broadband albedo p.α_sfc and emissiviity p.ϵ_sfc,
-and the corresponding temperature of blackbody p.T_sfc in place, using downwelling
-and upwelling SW radiation, and LW upwelling.
+Set the effective land broadband albedo `p.α_sfc`, emissivity `p.ϵ_sfc`, and
+corresponding blackbody temperature `p.T_sfc` in place from downwelling and
+upwelling SW and upwelling LW radiation. When downwelling SW is zero or
+negligible (`SW_d <= eps(FT)`), evaluate `p.α_sfc` from the PAR and NIR
+canopy/ground reflectance factors under the 50/50 spectral partition so that the
+surface albedo does not collapse to zero at night.
 """
 function set_eff_land_radiation_properties!(p, earth_param_set)
     # Effective (radiative) land properties
     _σ = LP.Stefan(earth_param_set)
     FT = typeof(_σ)
-    @. p.α_sfc = p.SW_u / max(p.drivers.SW_d, eps(FT))
+    _half = FT(0.5)
+    _eps = eps(FT)
+    f_refl_par = p.canopy.radiative_transfer.par.refl
+    f_refl_nir = p.canopy.radiative_transfer.nir.refl
+    # Fall back to mean PAR/NIR reflectance when SW_d == 0 so nighttime steps do
+    # not leave α_sfc = 0 for the first sunlit atmospheric radiation call.
+    @. p.α_sfc = ifelse(
+        p.drivers.SW_d > _eps,
+        p.SW_u / max(p.drivers.SW_d, _eps),
+        _half * (f_refl_par + f_refl_nir),
+    )
     @. p.ϵ_sfc = 1
     @. p.T_sfc = (p.LW_u / (p.ϵ_sfc * _σ))^(1 / 4)
 end
