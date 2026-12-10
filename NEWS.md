@@ -2,6 +2,11 @@ ClimaLand.jl Release Notes
 ========================
 main
 ----
+- ![][badge-🚀performance] The in-place screen-level diagnostics `t2m`, `q2m`,
+  and `u10m` no longer allocate a field per surface; on CPUs they allocate
+  nothing. The surfaces of integrated models accumulate their area- and
+  conductance-weighted sums in the new cache variable `p.screen_level_sums`,
+  one surface per kernel. The values are unchanged.
 - ![][badge-🐛bugfix] `AutotrophicRespirationModel` counted the leaf dark respiration `Rd`
   twice. Growth respiration is now a fraction of the GPP left after maintenance respiration,
   `Rel * max(GPP - Rpm, 0)` (Clark et al. 2011, Eq. 41), instead of the net assimilation

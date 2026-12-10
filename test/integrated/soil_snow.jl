@@ -133,6 +133,18 @@ using Dates
     ClimaLand.source!(dY_soil_snow, src, Y, p, land_model.soil)
     @test all(parent(dY_soil_snow.soil.θ_i) .≈ 0)
 
+    # The 2 m temperature is the mean over the surfaces weighted by area
+    # fraction and heat conductance
+    t2m = ClimaLand.Diagnostics.compute_t2m!(nothing, Y, p, t, land_model)
+    pairs = ClimaLand.Diagnostics.screen_level_pairs(land_model, Y, p)
+    t2m_mean = ClimaLand.screen_level_mean.(
+        Val(:T),
+        (
+            Base.broadcasted(tuple, w, Base.materialize(s)) for (w, s) in pairs
+        )...,
+    )
+    @test parent(t2m) == parent(t2m_mean)
+
     # The ground heat flux uses the snow surface temperature of the current
     # state, not the one cached from a previous evaluation. A thin, cold
     # snowpack makes the ground heat flux depend on the surface temperature.

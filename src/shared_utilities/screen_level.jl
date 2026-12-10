@@ -154,17 +154,31 @@ would read if each surface's share of the exchange with the atmosphere is its
 share of the total conductance. If the total conductance is zero, the value of
 the first surface is returned.
 """
-@inline function screen_level_mean(::Val{name}, pairs...) where {name}
-    total = unrolled_sum(pairs) do (w, s)
-        w * s.g_h
-    end
-    weighted = unrolled_sum(pairs) do (w, s)
-        w * s.g_h * getproperty(s, name)
-    end
-    first_value = getproperty(pairs[1][2], name)
-    return ifelse(total > 0, weighted / total, first_value)
+@inline screen_level_mean(name::Val, (w, s), pairs...) =
+    finish_screen_level_mean(name, w, s, screen_level_sums(name, pairs...))
+
+# The numerator and denominator of `screen_level_mean`, summed over the pairs,
+# as `(; weighted, total)`, or `nothing` if there are no pairs. The sums run
+# from the last pair to the first.
+@inline screen_level_sums(::Val) = nothing
+@inline screen_level_sums(name::Val, (w, s), pairs...) =
+    add_screen_level_sums(name, w, s, screen_level_sums(name, pairs...))
+
+# The sums with the surface of area fraction `w` and screen-level values `s`
+# added
+@inline function add_screen_level_sums(::Val{name}, w, s, sums) where {name}
+    w_g = w * s.g_h
+    term = (; weighted = w_g * getproperty(s, name), total = w_g)
+    isnothing(sums) && return term
+    return (;
+        weighted = term.weighted + sums.weighted,
+        total = term.total + sums.total,
+    )
 end
 
-# Sum over a tuple without allocating or looping at runtime
-@inline unrolled_sum(f, t::Tuple{}) = false
-@inline unrolled_sum(f, t::Tuple) = f(first(t)) + unrolled_sum(f, Base.tail(t))
+# `screen_level_mean` over the first surface, of area fraction `w` and
+# screen-level values `s`, and the surfaces summed in `sums`
+@inline function finish_screen_level_mean(::Val{name}, w, s, sums) where {name}
+    (; weighted, total) = add_screen_level_sums(Val(name), w, s, sums)
+    return ifelse(total > 0, weighted / total, getproperty(s, name))
+end

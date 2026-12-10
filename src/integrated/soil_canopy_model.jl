@@ -228,6 +228,7 @@ function lsm_aux_vars(m::SoilCanopyModel)
         :α_sfc,
         :scratch1,
         :scratch2,
+        :screen_level_sums,
     )
     base =
         has_root_dryness_norm(m.canopy) ? (base..., :root_dryness_norm) : base
@@ -242,7 +243,18 @@ The types of the additional auxiliary variables that are
 included in the integrated Soil-Canopy model.
 """
 function lsm_aux_types(m::SoilCanopyModel{FT}) where {FT}
-    base = (FT, FT, FT, FT, FT, FT, FT, FT, FT)
+    base = (
+        FT,
+        FT,
+        FT,
+        FT,
+        FT,
+        FT,
+        FT,
+        FT,
+        FT,
+        NamedTuple{(:weighted, :total), Tuple{FT, FT}},
+    )
     base = has_root_dryness_norm(m.canopy) ? (base..., FT) : base
     return has_soil_litter_input(m.canopy.biomass) ? (base..., FT) : base
 end
@@ -257,6 +269,7 @@ function lsm_aux_domain_names(m::SoilCanopyModel)
     base = (
         :subsurface,
         :subsurface,
+        :surface,
         :surface,
         :surface,
         :surface,

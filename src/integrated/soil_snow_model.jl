@@ -127,6 +127,7 @@ lsm_aux_vars(m::SoilSnowModel) = (
     :subsfc_scratch,
     :effective_soil_sfc_depth,
     :bare_soil_fraction,
+    :screen_level_sums,
 )
 """
     lsm_aux_types(m::SoilSnowModel)
@@ -134,8 +135,18 @@ lsm_aux_vars(m::SoilSnowModel) = (
 The types of the additional auxiliary variables that are
 included in the integrated Soil-Snow model.
 """
-lsm_aux_types(m::SoilSnowModel{FT}) where {FT} =
-    (FT, FT, FT, FT, FT, FT, FT, FT, FT)
+lsm_aux_types(m::SoilSnowModel{FT}) where {FT} = (
+    FT,
+    FT,
+    FT,
+    FT,
+    FT,
+    FT,
+    FT,
+    FT,
+    FT,
+    NamedTuple{(:weighted, :total), Tuple{FT, FT}},
+)
 
 """
     lsm_aux_domain_names(m::SoilSnowModel)
@@ -151,6 +162,7 @@ lsm_aux_domain_names(m::SoilSnowModel) = (
     :surface,
     :surface,
     :subsurface,
+    :surface,
     :surface,
     :surface,
 )

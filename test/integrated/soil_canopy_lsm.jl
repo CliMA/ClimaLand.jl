@@ -573,4 +573,16 @@ end
     @test all(parent(p.soil.turbulent_fluxes.Δz_eff) .≈ sfp.displ + sfp.z_0m)
     @test all(isfinite, parent(p.soil.turbulent_fluxes.shf))
     @test all(isfinite, parent(p.soil.turbulent_fluxes.lhf))
+
+    # The 2 m temperature is the mean over the surfaces weighted by area
+    # fraction and heat conductance
+    t2m = ClimaLand.Diagnostics.compute_t2m!(nothing, Y, p, 0.0, model)
+    pairs = ClimaLand.Diagnostics.screen_level_pairs(model, Y, p)
+    t2m_mean = ClimaLand.screen_level_mean.(
+        Val(:T),
+        (
+            Base.broadcasted(tuple, w, Base.materialize(s)) for (w, s) in pairs
+        )...,
+    )
+    @test parent(t2m) == parent(t2m_mean)
 end
