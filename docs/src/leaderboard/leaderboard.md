@@ -187,6 +187,8 @@ The observations come from the `fan2017_water_table_depth_1degree` artifact,
 whose file holds `wtd_mean15(lon, lat)` in m on a 1° grid; see
 [ClimaArtifacts](https://github.com/CliMA/ClimaArtifacts/tree/main/fan2017_water_table_depth)
 for how it is made. The leaderboard runs when the simulation outputs `wtd`, which
-it does by default with TOPMODEL runoff. Currently only liquid water is used
-to compute water table depth: since frozen ground holds little liquid water,
-the permafrost `wtd` is close to the depth of the column.
+it does by default with TOPMODEL runoff. `wtd` is the depth of the liquid water
+table that drains: over frozen ground it is perched on the frost table, and it
+is zero when the top layer is frozen. The estimate of Fan et al. (2017) is the
+regional groundwater table, without water perched on frozen ground, so the
+comparison is less direct where the soil freezes.

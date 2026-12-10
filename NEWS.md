@@ -2,6 +2,16 @@ ClimaLand.jl Release Notes
 ========================
 main
 ----
+- ![][badge-🔥behavioralΔ] TOPMODEL runoff measures the water table from the frost table, the
+  top of the shallowest layer where ice reduces the hydraulic conductivity below 1% of its
+  ice-free value. Water perched on frozen ground drains as subsurface runoff and sets the
+  saturated fraction, and a frozen top layer puts the water table at the surface and stops
+  subsurface runoff. Saturation counts liquid water only and each saturated layer counts its
+  thickness once, so the water table stays within the column, and subsurface runoff is drawn
+  evenly from the saturated layers. The `wtd` and `sfsat` diagnostics follow this water
+  table, the new `zfr` diagnostic is the elevation of the frost table, and `sath` is removed.
+  Default `f_over` 3.28 → 1.0 m⁻¹ (a deeper water table) and `ice_impedance_omega` 7 → 3.
+  PR [#2009](https://github.com/CliMA/ClimaLand.jl/pull/2009)
 - ![][badge-🐛bugfix] `AutotrophicRespirationModel` counted the leaf dark respiration `Rd`
   twice. Growth respiration is now a fraction of the GPP left after maintenance respiration,
   `Rel * max(GPP - Rpm, 0)` (Clark et al. 2011, Eq. 41), instead of the net assimilation

@@ -851,7 +851,7 @@ function define_diagnostics!(land_model, possible_diags)
         long_name = "Water table depth",
         standard_name = "water_table_depth",
         units = "m",
-        comments = "The depth to the liquid water table, which could be perched.",
+        comments = "Depth below the surface of the liquid water table drained by TOPMODEL runoff. It is perched on the shallowest impermeable (frozen) layer if there is one, and zero when the top layer is impermeable.",
         compute! = (out, Y, p, t) ->
             compute_water_table_depth!(out, Y, p, t, land_model),
     )
@@ -859,12 +859,11 @@ function define_diagnostics!(land_model, possible_diags)
     conditional_add_diagnostic_variable!(
         possible_diags;
         short_name = "zfr",
-        long_name = "elevation of first impermeable layer",
+        long_name = "Elevation of the frost table",
         standard_name = "z_frost",
         units = "m",
-        comments = "None",
-        compute! = (out, Y, p, t) ->
-            compute_z_frost!(out, Y, p, t, land_model),
+        comments = "Elevation of the top of the shallowest layer where ice reduces the hydraulic conductivity below 1% of its ice-free value, or of the bottom of the soil column if there is no such layer.",
+        compute! = (out, Y, p, t) -> compute_z_frost!(out, Y, p, t, land_model),
     )
 
     conditional_add_diagnostic_variable!(

@@ -2,7 +2,7 @@ module Runoff
 using DocStringExtensions
 using LazyBroadcast: lazy
 using ClimaCore
-using ClimaCore.Operators: column_integral_definite!
+using ClimaCore.Operators: column_integral_definite!, column_reduce!
 using ClimaLand
 import ClimaLand: source!
 using ..ClimaLand.Soil:
@@ -226,10 +226,22 @@ end
 
 Updates the runoff model variables in place in `p.soil` for the TOPMODELRunoff
 parameterization:
+p.soil.is_impermeable
+p.soil.z_frost
+p.soil.is_saturated
+p.soil.h∇
+p.soil.z∇
 p.soil.R_s
 p.soil.R_ss
-p.soil.h∇
 p.soil.infiltration
+
+Water cannot drain through impermeable (frozen) layers, so the water table is
+measured from the frost table `z_frost`: the top of the shallowest impermeable
+layer, or the bottom of the column if no layer is impermeable. The
+liquid-saturated layers above the frost table, of total thickness `h∇`, form
+the water table, which is at the depth `z∇ = z_sfc - (z_frost + h∇)`. Only these
+layers drain as subsurface runoff. A saturated zone below the frost table, if
+any, does not drain until the layers above it thaw.
 """
 function update_infiltration_water_flux!(
     p,
@@ -240,49 +252,67 @@ function update_infiltration_water_flux!(
     model::AbstractSoilModel,
 )
     ϑ_l = Y.soil.ϑ_l
-    θ_l = p.soil.θ_l
     ν = model.parameters.ν
     θ_r = model.parameters.θ_r
-    z = model.domain.fields.z
-    bedrock_depth = model.domain.fields.depth
-    z_sfc = model.domain.fields.z_sfc
-    FT = eltype(ϑ_l)
+    (; z, Δz, z_sfc, depth) = model.domain.fields
 
-    θ_i = model_agnostic_volumetric_ice_content(Y, FT)
-    is_impermeable = p.soil.is_impermeable
-    @. is_impermeable =
-        ClimaLand.heaviside((θ_i/(θ_i+θ_l)), -log(FT(0.01))/model.parameters.Ω)
-    z_frost = p.soil.z_frost
-    z_relative_bedrock_weighted = @. lazy(is_impermeable * (z + bedrock_depth))
-    ClimaCore.Operators.column_reduce!(
-        max,
-        z_frost,
-        z_relative_bedrock_weighted,
-    )
-    @. z_frost += (-1 * bedrock_depth) #
-    # Surface runoff first
-    ic = soil_infiltration_capacity(model, Y, p) # should be non-allocating
+    update_is_impermeable!(p, Y, model)
+    # Column maximum of the height above the bottom of the column of the top of
+    # each impermeable layer
+    @. p.soil.subsfc_scratch =
+        p.soil.is_impermeable * (z + Δz / 2 - (z_sfc - depth))
+    column_reduce!(max, p.soil.z_frost, p.soil.subsfc_scratch)
+    @. p.soil.z_frost += z_sfc - depth
+
     @. p.soil.is_saturated =
-        is_saturated(ϑ_l - θ_r, ν - θ_r) * ClimaLand.heaviside(z, z_frost) # saturated and z > z_frost
-    column_integral_definite!(p.soil.h∇, p.soil.is_saturated) # can be bigger than the depth only if \vartheta > \nu
+        is_saturated(ϑ_l - θ_r, ν - θ_r) *
+        ClimaLand.heaviside(z, p.soil.z_frost)
+    column_integral_definite!(p.soil.h∇, p.soil.is_saturated)
+    @. p.soil.z∇ = max(z_sfc - (p.soil.z_frost + p.soil.h∇), 0)
+
+    ic = soil_infiltration_capacity(model, Y, p) # should be non-allocating
     @. p.soil.infiltration = topmodel_surface_infiltration(
         runoff.f_max,
         runoff.f_over,
-        max(z_sfc - (z_frost + p.soil.h∇), 0), # By this definition, if z_frost = z_sfc (which implies h∇ = 0), the depth to WT is zero.
+        p.soil.z∇,
         ic,
         input,
     )
     @. p.soil.R_s = abs(input - p.soil.infiltration)
-
     @. p.soil.R_ss = topmodel_ss_flux(
         runoff.subsurface_source.R_sb,
         runoff.f_over,
+        p.soil.z∇,
         p.soil.h∇,
-        max(z_sfc - (z_frost + p.soil.h∇), 0), # By this definition, if z_frost = z_sfc (which implies h∇ = 0), the depth to WT is zero.
-        max(z_sfc - z_frost, sqrt(eps(FT))), # Maximum possible h∇ according to our definition.
     )
     update_subsurface_energy_runoff!(p, model)
 end
+
+"""
+    update_is_impermeable!(p, Y, model::EnergyHydrology)
+
+Sets `p.soil.is_impermeable` to one in the layers where ice reduces the
+hydraulic conductivity to less than 1% of its ice-free value, with the ice
+impedance factor of the conductivity, and to zero elsewhere.
+"""
+function update_is_impermeable!(p, Y, model::EnergyHydrology)
+    (; θ_r, Ω) = model.parameters
+    FT = eltype(Y.soil.θ_i)
+    @. p.soil.is_impermeable = ClimaLand.heaviside(
+        FT(0.01),
+        ClimaLand.Soil.impedance_factor(
+            Y.soil.θ_i / (p.soil.θ_l + Y.soil.θ_i - θ_r),
+            Ω,
+        ),
+    )
+end
+
+"""
+    update_is_impermeable!(p, Y, model::RichardsModel)
+
+Sets `p.soil.is_impermeable` to zero, since the Richards model has no ice.
+"""
+update_is_impermeable!(p, Y, model::RichardsModel) = p.soil.is_impermeable .= 0
 
 function update_subsurface_energy_runoff!(
     p,
@@ -305,6 +335,7 @@ runoff_vars(::TOPMODELRunoff) = (
     :R_ss,
     :R_ess,
     :h∇,
+    :z∇,
     :is_impermeable,
     :z_frost,
     :subsfc_scratch,
@@ -316,11 +347,13 @@ runoff_var_domain_names(::TOPMODELRunoff) = (
     :surface,
     :surface,
     :surface,
+    :surface,
     :subsurface,
     :surface,
     :subsurface,
 )
-runoff_var_types(::TOPMODELRunoff, FT) = (FT, FT, FT, FT, FT, FT, FT, FT, FT)
+runoff_var_types(::TOPMODELRunoff, FT) =
+    (FT, FT, FT, FT, FT, FT, FT, FT, FT, FT)
 
 """
     model_agnostic_volumetric_ice_content(Y, FT)
@@ -345,11 +378,10 @@ model_agnostic_volumetric_ice_content(Y, FT) =
 Adjusts dY.soil.ϑ_l in place to account for the loss of
 water due to subsurface runoff.
 
-The sink term is given by - R_ss/h∇ H(twc - ν),
-where H is the Heaviside function, h∇ is the water table
-thickness (defined to be where twc>ν), where twc is the total water content,
- and R_ss is the runoff as a
-flux(m/s).
+The sink term is given by - R_ss/h∇ `is_saturated`, where `is_saturated` is
+one in the liquid-saturated layers above the frost table and zero elsewhere,
+h∇ is the total thickness of these layers, and R_ss is the runoff as a
+flux (m/s).
 """
 function ClimaLand.source!(
     dY::ClimaCore.Fields.FieldVector,
@@ -443,31 +475,21 @@ function soil_infiltration_capacity(model::EnergyHydrology, Y, p)
 end
 
 """
-    topmodel_ss_flux(R_sb::FT, f_over::FT, h∇::FT, z∇::FT, h∇_max::FT) where {FT}
+    topmodel_ss_flux(R_sb::FT, f_over::FT, z∇::FT, h∇::FT) where {FT}
 
 A pointwise function which returns the subsurface runoff flux,
-given the depth to the water table z∇>0,
-and the TOPMODEL parameters R_sb and f_over.
+given the depth to the water table z∇ ≥ 0, the thickness h∇ of the saturated
+layers which drain, and the TOPMODEL parameters R_sb and f_over.
 
-Note that the water table can be zero if the entire column is frozen. In this case,
-we do not want to return R_sb as the flux (this is not physical),
- so we weight by h∇/h∇_max, which returns zero in this case. Note that for surface funoff,
-having the exponential return 1 in this case is 
-OK, since a frozen column does mean there is a large impermeable fraction, but we may
-be conflating two different things here and should return to this.
+The flux is zero when no layer drains (h∇ = 0), as when the top layer is
+impermeable: the water table is then at the surface, but has no water.
 
 see: Niu et al. (2005),
 "A simple TOPMODEL-based runoff parameterization (SIMTOP) for
 use in global climate models", Equations (12).
 """
-function topmodel_ss_flux(
-    R_sb::FT,
-    f_over::FT,
-    h∇::FT,
-    z∇::FT,
-    h∇_max::FT,
-) where {FT}
-    return R_sb * exp(-f_over * max(z∇, zero(FT))) * h∇/h∇_max
+function topmodel_ss_flux(R_sb::FT, f_over::FT, z∇::FT, h∇::FT) where {FT}
+    return ifelse(h∇ > 0, R_sb * exp(-f_over * max(z∇, zero(FT))), zero(FT))
 end
 
 """
@@ -513,31 +535,25 @@ function get_total_runoff(runoff_model::AbstractRunoffModel, Y, p)
 end
 
 """
-    get_water_table_depth(runoff_model, soil, Y, p)
+    get_water_table_depth(runoff_model, Y, p)
 
-A helper function which returns the depth to the water table.
-
-In areas with permafrost, z_frost is meant to indicate the elevation of the
-highest frozen/impermeable layer. In the winter, this is the surface of the 
-soil, and so the water table depth is zero.
+A helper function which returns the depth below the surface of the water table
+based on the type of runoff model being used. For `TOPMODELRunoff`, this is
+the water table that drains: it is perched on the shallowest impermeable
+(frozen) layer if there is one, and it is at the surface when the top layer is
+impermeable.
 """
-get_water_table_depth(runoff_model::AbstractRunoffModel, soil, Y, p) = nothing
-function get_water_table_depth(runoff_model::TOPMODELRunoff, soil, Y, p)
-    return @. lazy(-(p.soil.z_frost + p.soil.h∇))
-end
-
+get_water_table_depth(runoff_model::AbstractRunoffModel, Y, p) = nothing
+get_water_table_depth(runoff_model::TOPMODELRunoff, Y, p) = p.soil.z∇
 
 """
-    get_soil_fsat(runoff_model, Y, p, depth)
+    get_soil_fsat(runoff_model, Y, p)
 
 A helper function which returns the surface saturated fraction
  based on the type of runoff model being used.
 """
-get_soil_fsat(runoff_model::AbstractRunoffModel, Y, p, depth) = nothing
-function get_soil_fsat(runoff_model::TOPMODELRunoff, Y, p, depth)
-    z_frost = p.soil.z_frost
-    z∇ = @. lazy(max(-(z_frost+p.soil.h∇), 0))
-    @. lazy(runoff_model.f_max * exp(-runoff_model.f_over / 2 * z∇))
-end
+get_soil_fsat(runoff_model::AbstractRunoffModel, Y, p) = nothing
+get_soil_fsat(runoff_model::TOPMODELRunoff, Y, p) =
+    @. lazy(runoff_model.f_max * exp(-runoff_model.f_over / 2 * p.soil.z∇))
 
 end
