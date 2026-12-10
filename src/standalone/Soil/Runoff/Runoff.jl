@@ -240,31 +240,46 @@ function update_infiltration_water_flux!(
     model::AbstractSoilModel,
 )
     ϑ_l = Y.soil.ϑ_l
+    θ_l = p.soil.θ_l
     ν = model.parameters.ν
     θ_r = model.parameters.θ_r
+    z = model.domain.fields.z
+    bedrock_depth = model.domain.fields.depth
+    z_sfc = model.domain.fields.z_sfc
     FT = eltype(ϑ_l)
+
     θ_i = model_agnostic_volumetric_ice_content(Y, FT)
+    is_impermeable = p.soil.is_impermeable
+    @. is_impermeable =
+        ClimaLand.heaviside((θ_i/(θ_i+θ_l)), -log(FT(0.01))/model.parameters.Ω)
+    z_frost = p.soil.z_frost
+    z_relative_bedrock_weighted = @. lazy(is_impermeable * (z + bedrock_depth))
+    ClimaCore.Operators.column_reduce!(
+        max,
+        z_frost,
+        z_relative_bedrock_weighted,
+    )
+    @. z_frost += (-1 * bedrock_depth) #
     # Surface runoff first
     ic = soil_infiltration_capacity(model, Y, p) # should be non-allocating
     @. p.soil.is_saturated =
-        is_saturated(ϑ_l + θ_i - θ_r, ν - θ_r) * (ϑ_l + θ_i - θ_r) / (ν - θ_r) # weighted by how much above saturation, include ice!
-    column_integral_definite!(p.soil.h∇, p.soil.is_saturated) # can be bigger than the depth
+        is_saturated(ϑ_l - θ_r, ν - θ_r) * ClimaLand.heaviside(z, z_frost) # saturated and z > z_frost
+    column_integral_definite!(p.soil.h∇, p.soil.is_saturated) # can be bigger than the depth only if \vartheta > \nu
     @. p.soil.infiltration = topmodel_surface_infiltration(
         runoff.f_max,
         runoff.f_over,
-        model.domain.fields.depth - p.soil.h∇,
+        max(z_sfc - (z_frost + p.soil.h∇), 0), # By this definition, if z_frost = z_sfc (which implies h∇ = 0), the depth to WT is zero.
         ic,
         input,
     )
     @. p.soil.R_s = abs(input - p.soil.infiltration)
-    # eek! now do it again but use only liquid water for subsurface runoff
-    @. p.soil.is_saturated =
-        is_saturated(ϑ_l - θ_r, ν - θ_r) * (ϑ_l - θ_r) / (ν - θ_r) # weighted by how much above saturation
-    column_integral_definite!(p.soil.h∇, p.soil.is_saturated) # can be bigger than the depth, only includes liquid water
+
     @. p.soil.R_ss = topmodel_ss_flux(
         runoff.subsurface_source.R_sb,
         runoff.f_over,
-        model.domain.fields.depth - p.soil.h∇,
+        p.soil.h∇,
+        max(z_sfc - (z_frost + p.soil.h∇), 0), # By this definition, if z_frost = z_sfc (which implies h∇ = 0), the depth to WT is zero.
+        max(z_sfc - z_frost, sqrt(eps(FT))), # Maximum possible h∇ according to our definition.
     )
     update_subsurface_energy_runoff!(p, model)
 end
@@ -283,11 +298,29 @@ function update_subsurface_energy_runoff!(
 end
 update_subsurface_energy_runoff!(p, model::RichardsModel) = nothing
 
-runoff_vars(::TOPMODELRunoff) =
-    (:infiltration, :is_saturated, :R_s, :R_ss, :R_ess, :h∇, :subsfc_scratch)
-runoff_var_domain_names(::TOPMODELRunoff) =
-    (:surface, :subsurface, :surface, :surface, :surface, :surface, :subsurface)
-runoff_var_types(::TOPMODELRunoff, FT) = (FT, FT, FT, FT, FT, FT, FT)
+runoff_vars(::TOPMODELRunoff) = (
+    :infiltration,
+    :is_saturated,
+    :R_s,
+    :R_ss,
+    :R_ess,
+    :h∇,
+    :is_impermeable,
+    :z_frost,
+    :subsfc_scratch,
+)
+runoff_var_domain_names(::TOPMODELRunoff) = (
+    :surface,
+    :subsurface,
+    :surface,
+    :surface,
+    :surface,
+    :surface,
+    :subsurface,
+    :surface,
+    :subsurface,
+)
+runoff_var_types(::TOPMODELRunoff, FT) = (FT, FT, FT, FT, FT, FT, FT, FT, FT)
 
 """
     model_agnostic_volumetric_ice_content(Y, FT)
@@ -327,7 +360,7 @@ function ClimaLand.source!(
 ) where {FT}
     h∇ = p.soil.h∇
     ϵ = eps(FT)
-    @. dY.soil.ϑ_l -= (p.soil.R_ss / max(h∇, ϵ)) * p.soil.is_saturated # apply only to saturated layers
+    @. dY.soil.ϑ_l -= (p.soil.R_ss / max(h∇, ϵ)) * p.soil.is_saturated # apply only to saturated layers above frost depth
 end
 
 """
@@ -349,10 +382,11 @@ function ClimaLand.source!(
     p::NamedTuple,
     model::EnergyHydrology{FT},
 ) where {FT}
+
     h∇ = p.soil.h∇
     ϵ = eps(FT)
-    @. dY.soil.ϑ_l -= (p.soil.R_ss / max(h∇, ϵ)) * p.soil.is_saturated # apply only to saturated layers
-    @. dY.soil.ρe_int -= (p.soil.R_ess / max(h∇, ϵ)) * p.soil.is_saturated # apply only to saturated layers    
+    @. dY.soil.ϑ_l -= (p.soil.R_ss / max(h∇, ϵ)) * p.soil.is_saturated # apply only to saturated layers above frost depth
+    @. dY.soil.ρe_int -= (p.soil.R_ess / max(h∇, ϵ)) * p.soil.is_saturated # apply only to saturated layers above frost depth   
 end
 
 """
@@ -376,7 +410,7 @@ end
     soil_infiltration_capacity(model::RichardsModel, Y, p)
 
 Computes the soil infiltration capacity on the surface space
- for Richards model.
+ for Richards Model.
 
 Currently approximates i_c = -K_sat at the surface.
 """
@@ -408,23 +442,32 @@ function soil_infiltration_capacity(model::EnergyHydrology, Y, p)
     return ClimaLand.Domains.top_center_to_surface(p.soil.subsfc_scratch)
 end
 
-
 """
-    topmodel_ss_flux(R_sb::FT, f_over::FT, z∇::FT) where {FT}
+    topmodel_ss_flux(R_sb::FT, f_over::FT, h∇::FT, z∇::FT, h∇_max::FT) where {FT}
 
 A pointwise function which returns the subsurface runoff flux,
 given the depth to the water table z∇>0,
 and the TOPMODEL parameters R_sb and f_over.
 
-A negative z∇, which supersaturated layers can give, is treated as a water
-table at the surface, so the flux never exceeds R_sb.
+Note that the water table can be zero if the entire column is frozen. In this case,
+we do not want to return R_sb as the flux (this is not physical),
+ so we weight by h∇/h∇_max, which returns zero in this case. Note that for surface funoff,
+having the exponential return 1 in this case is 
+OK, since a frozen column does mean there is a large impermeable fraction, but we may
+be conflating two different things here and should return to this.
 
 see: Niu et al. (2005),
 "A simple TOPMODEL-based runoff parameterization (SIMTOP) for
 use in global climate models", Equations (12).
 """
-function topmodel_ss_flux(R_sb::FT, f_over::FT, z∇::FT) where {FT}
-    return R_sb * exp(-f_over * max(z∇, zero(FT)))
+function topmodel_ss_flux(
+    R_sb::FT,
+    f_over::FT,
+    h∇::FT,
+    z∇::FT,
+    h∇_max::FT,
+) where {FT}
+    return R_sb * exp(-f_over * max(z∇, zero(FT))) * h∇/h∇_max
 end
 
 """
@@ -470,13 +513,18 @@ function get_total_runoff(runoff_model::AbstractRunoffModel, Y, p)
 end
 
 """
-    get_saturated_height(runoff_model, Y, p)
+    get_water_table_depth(runoff_model, soil, Y, p)
 
-A helper function which returns the integrated height of 
-saturated soil based on the type of runoff model being used.
+A helper function which returns the depth to the water table.
+
+In areas with permafrost, z_frost is meant to indicate the elevation of the
+highest frozen/impermeable layer. In the winter, this is the surface of the 
+soil, and so the water table depth is zero.
 """
-get_saturated_height(runoff_model::AbstractRunoffModel, Y, p) = nothing
-get_saturated_height(runoff_model::TOPMODELRunoff, Y, p) = p.soil.h∇
+get_water_table_depth(runoff_model::AbstractRunoffModel, soil, Y, p) = nothing
+function get_water_table_depth(runoff_model::TOPMODELRunoff, soil, Y, p)
+    return @. lazy(-(p.soil.z_frost + p.soil.h∇))
+end
 
 
 """
@@ -487,23 +535,9 @@ A helper function which returns the surface saturated fraction
 """
 get_soil_fsat(runoff_model::AbstractRunoffModel, Y, p, depth) = nothing
 function get_soil_fsat(runoff_model::TOPMODELRunoff, Y, p, depth)
-    @. lazy(
-        runoff_model.f_max *
-        exp(-runoff_model.f_over / 2 * (depth - p.soil.h∇)),
-    )
+    z_frost = p.soil.z_frost
+    z∇ = @. lazy(max(-(z_frost+p.soil.h∇), 0))
+    @. lazy(runoff_model.f_max * exp(-runoff_model.f_over / 2 * z∇))
 end
-
-"""
-    get_water_table_depth(runoff_model, Y, p, depth)
-
-A helper function which returns the depth below the surface of the water table
-based on the type of runoff model being used. For `TOPMODELRunoff`, this is the
-depth of the soil column `depth` minus the saturated height of liquid water
-`p.soil.h∇`. Because currently we define this depth using ϑ_l, supersaturated layers 
-could make `p.soil.h∇` exceed `depth`, in which case we cap this at 0.
-"""
-get_water_table_depth(runoff_model::AbstractRunoffModel, Y, p, depth) = nothing
-get_water_table_depth(runoff_model::TOPMODELRunoff, Y, p, depth) =
-    @. lazy(max(depth - p.soil.h∇, 0))
 
 end
