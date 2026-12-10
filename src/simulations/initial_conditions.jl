@@ -1477,7 +1477,7 @@ function make_set_initial_state_from_atmos_and_parameters(
             evaluate!(p.drivers.c_co2, atmos.c_co2, t0)
         end
         (; θ_r, ν, ρc_ds) = land.soil.parameters
-        @. Y.soil.ϑ_l = θ_r + (ν - θ_r) *FT(0.95)
+        @. Y.soil.ϑ_l = θ_r + (ν - θ_r) / 2
         Y.soil.θ_i .= FT(0.0)
         ρc_s = ClimaLand.Soil.volumetric_heat_capacity.(
             Y.soil.ϑ_l,

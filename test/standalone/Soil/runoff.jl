@@ -118,6 +118,8 @@ end
         :R_ss,
         :R_ess,
         :h∇,
+        :is_impermeable,
+        :z_frost,
         :subsfc_scratch,
     )
     @test Runoff.runoff_var_domain_names(runoff_model) == (
@@ -128,9 +130,11 @@ end
         :surface,
         :surface,
         :subsurface,
+        :surface
+        :subsurface,
     )
     @test Runoff.runoff_var_types(runoff_model, FT) ==
-          (FT, FT, FT, FT, FT, FT, FT)
+          (FT, FT, FT, FT, FT, FT, FT, FT, FT)
 
     @test runoff_model.f_over == f_over
     @test runoff_model.f_max == f_max
