@@ -173,8 +173,7 @@ Compute the canopy turbulent fluxes `p.canopy.turbulent_fluxes` (sensible and
 latent heat, transpiration, their temperature derivatives, and the canopy-air
 state and similarity scales of the solve) with `ClimaLand.turbulent_fluxes!`,
 and zero them where plants are absent
-([`zero_canopy_fluxes_without_plants!`](@ref)); then update the irrigation
-([`update_irrigation!`](@ref)); return `nothing`.
+([`zero_canopy_fluxes_without_plants!`](@ref)); return `nothing`.
 
 Called from [`canopy_boundary_fluxes!`](@ref) and, before the ground skin
 solves that read the canopy-air state, from the integrated models.
@@ -190,7 +189,6 @@ function canopy_turbulent_fluxes!(p, canopy::CanopyModel, Y, t)
         t,
     )
     zero_canopy_fluxes_without_plants!(p.canopy.turbulent_fluxes, p)
-    update_irrigation!(p, canopy.soil_moisture_stress)
     return nothing
 end
 

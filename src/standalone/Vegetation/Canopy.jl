@@ -109,8 +109,7 @@ end
     toml_dict::CP.ParamDict;
     c::FT = toml_dict["moisture_stress_c"],
     ψ_wilt::FT = toml_dict["wilting_potential"],
-    soil_params,
-    irrigated_fraction = nothing,
+    soil_params
 ) where {FT <: AbstractFloat}
 
 Create a `PiecewiseMoistureStressModel` whose thresholds are computed from
@@ -132,9 +131,6 @@ not accept these thresholds, and require them to be computed from the
 parameters of their soil model. The entries may be ClimaCore fields or
 floats, but must be consistently one or the other.
 
-The `irrigated_fraction` of the land (a scalar or Field, e.g. `clm_irrigated_fraction`)
-is unstressed, and `nothing` (the default) means no irrigation.
-
 Note that unlike other Canopy components, this model is defined on the subsurface domain.
 """
 function PiecewiseMoistureStressModel{FT}(
@@ -146,7 +142,6 @@ function PiecewiseMoistureStressModel{FT}(
         domain.space.subsurface,
         FT,
     ),
-    irrigated_fraction = nothing,
 ) where {FT <: AbstractFloat}
     if c <= 0
         throw(
@@ -160,13 +155,7 @@ function PiecewiseMoistureStressModel{FT}(
         copy(soil_params.ν), copy(soil_params.θ_r)
     end
 
-    return PiecewiseMoistureStressModel{FT}(;
-        θ_high,
-        θ_low,
-        c,
-        ψ_wilt,
-        irrigated_fraction,
-    )
+    return PiecewiseMoistureStressModel{FT}(; θ_high, θ_low, c, ψ_wilt)
 end
 
 """

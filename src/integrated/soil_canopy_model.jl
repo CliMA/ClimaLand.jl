@@ -608,14 +608,14 @@ end
 
 Returns the liquid water volume flux at the surface of the soil; in
  a model without snow as a prognostic variable, the influx is
-the liquid precipitation as a volume flux, plus irrigation (`ground_irrigation`).
+the liquid precipitation as a volume flux.
 """
 function Soil.compute_liquid_influx(
     p,
     model,
     prognostic_land_components::Val{(:canopy, :soil, :soilco2)},
 )
-    return add_irrigation_influx(p.drivers.P_liq, ground_irrigation(p))
+    return p.drivers.P_liq
 end
 
 function ClimaLand.Soil.sublimation_source(

@@ -238,26 +238,6 @@ function compute_canopy_transpiration!(
     end
 end
 
-function compute_irrigation!(
-    out,
-    Y,
-    p,
-    t,
-    land_model::Union{CanopyModel, SoilCanopyModel, LandModel},
-)
-    canopy = get_canopy(land_model)
-    # Convert to a mass flux by multiplying by the density of liquid
-    # water
-    if isnothing(out)
-        out = zeros(canopy.domain.space.surface) # Allocates
-        fill!(field_values(out), NaN) # fill with NaNs, even over the ocean
-        @. out = p.canopy.soil_moisture_stress.irrigation * 1000
-        return out
-    else
-        @. out = p.canopy.soil_moisture_stress.irrigation * 1000
-    end
-end
-
 # Canopy - Energy
 @diagnostic_compute "canopy_latent_heat_flux" Union{
     SoilCanopyModel,
@@ -551,6 +531,21 @@ function compute_precip!(
         return out
     else
         @. out = (p.drivers.P_liq + p.drivers.P_snow) * 1000# density of liquid water (1000kg/m^3)
+    end
+end
+
+function compute_irrigation!(out, Y, p, t, land_model::LandModel)
+    soil = get_soil(land_model)
+    irrigation = ClimaLand.ground_irrigation(p)
+    # Convert to a mass flux by multiplying by the density of liquid
+    # water
+    if isnothing(out)
+        out = zeros(soil.domain.space.surface) # Allocates
+        fill!(field_values(out), NaN) # fill with NaNs, even over the ocean
+        @. out = irrigation * 1000
+        return out
+    else
+        @. out = irrigation * 1000
     end
 end
 
@@ -909,6 +904,7 @@ function compute_twsa!(out, Y, p, t, land_model::LandModel)
     soil = get_soil(land_model)
     _ρ_liq = LP.ρ_cloud_liq(soil.parameters.earth_param_set)
     runoff = Runoff.get_total_runoff(soil.boundary_conditions.top.runoff, Y, p)
+    irrigation = something(ClimaLand.ground_irrigation(p), zero(_ρ_liq))
     if isnothing(out)
         out = zeros(soil.domain.space.surface) # Allocates
         fill!(field_values(out), NaN) # fill with NaNs, even over the ocean
@@ -916,6 +912,7 @@ function compute_twsa!(out, Y, p, t, land_model::LandModel)
             (
                 p.drivers.P_liq +
                 p.drivers.P_snow +
+                irrigation +
                 (1 - p.snow.snow_cover_fraction) * (
                     p.soil.turbulent_fluxes.vapor_flux_liq +
                     p.soil.turbulent_fluxes.vapor_flux_ice
@@ -931,6 +928,7 @@ function compute_twsa!(out, Y, p, t, land_model::LandModel)
             (
                 p.drivers.P_liq +
                 p.drivers.P_snow +
+                irrigation +
                 (1 - p.snow.snow_cover_fraction) * (
                     p.soil.turbulent_fluxes.vapor_flux_liq +
                     p.soil.turbulent_fluxes.vapor_flux_ice

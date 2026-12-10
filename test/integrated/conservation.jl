@@ -352,27 +352,21 @@ end
         conservation = true,
     )
 
-    rainfed_land = land_model(nothing)
-    rainfed = step_land(rainfed_land)
-    irrigated_land = land_model(LandUse(nothing, FT(0.5)))
+    rainfed = step_land(land_model(nothing))
+    # About 4 mm of irrigation per day
+    irrigation(flux) =
+        ClimaLand.PrescribedIrrigation{FT}(TimeVaryingInput((t) -> -flux))
+    irrigated_land = land_model(LandUse(nothing, irrigation(FT(5e-8))))
+    @test ClimaLand.get_drivers(irrigated_land)[end] ===
+          irrigated_land.irrigation
     irrigated = step_land(irrigated_land)
-    irrigation = scalar(irrigated.p.canopy.soil_moisture_stress.irrigation)
-    @test irrigation > 0
-    @test scalar(irrigated.p.canopy.soil_moisture_stress.βm) >
-          scalar(rainfed.p.canopy.soil_moisture_stress.βm)
-    @test scalar(irrigated.p.canopy.turbulent_fluxes.vapor_flux) >
-          scalar(rainfed.p.canopy.turbulent_fluxes.vapor_flux)
-    # Irrigation reaches the soil surface, and the budgets close
+    @test scalar(irrigated.p.drivers.irrigation) == -FT(5e-8)
+    # Irrigation reaches the soil surface like rain, and the budgets close
     @test scalar(irrigated.p.soil.infiltration) <
           scalar(rainfed.p.soil.infiltration)
+    @test scalar(irrigated.p.total_water) > scalar(rainfed.p.total_water)
     @test scalar(irrigated.Y.∫F_vol_liq_water_dt) ≈ scalar(irrigated.Δ_water)
     @test scalar(irrigated.Y.∫F_vol_e_dt) ≈ scalar(irrigated.Δ_energy)
-
-    # On a soil too dry for rainfed plants, the irrigated crops still transpire
-    dry = step_land(irrigated_land; soil_water = (θ_low, θ_high, ν, z) -> θ_low)
-    @test scalar(dry.p.canopy.soil_moisture_stress.irrigation) > 0
-    @test scalar(dry.Y.∫F_vol_liq_water_dt) ≈ scalar(dry.Δ_water)
-    @test scalar(dry.Y.∫F_vol_e_dt) ≈ scalar(dry.Δ_energy)
 
     # Over a water table just below the roots, part of the irrigation runs off;
     # TOPMODEL counts only layers wetter than the porosity as saturated
@@ -381,13 +375,12 @@ end
         soil_water = (θ_low, θ_high, ν, z) ->
             ifelse(z < -1, ν + FT(0.001), θ_low),
     )
-    @test scalar(shallow.p.canopy.soil_moisture_stress.irrigation) > 0
     @test scalar(shallow.p.soil.R_s) > 0
     @test scalar(shallow.Y.∫F_vol_liq_water_dt) ≈ scalar(shallow.Δ_water)
     @test scalar(shallow.Y.∫F_vol_e_dt) ≈ scalar(shallow.Δ_energy)
 
-    # No irrigated land is the same as no land use
-    unirrigated = step_land(land_model(LandUse(nothing, FT(0))))
+    # No irrigation is the same as no land use
+    unirrigated = step_land(land_model(LandUse(nothing, irrigation(FT(0)))))
     for (a, b) in (
         (unirrigated.Y.soil.ϑ_l, rainfed.Y.soil.ϑ_l),
         (unirrigated.Y.soil.ρe_int, rainfed.Y.soil.ρe_int),
@@ -398,8 +391,35 @@ end
         @test Array(parent(a)) == Array(parent(b))
     end
 
+    # Lakes get no irrigation
+    dry_lake, irrigated_lake =
+        map((nothing, LandUse(nothing, irrigation(FT(5e-8))))) do land_use
+            land = LandModel{FT}(
+                forcing,
+                LAI,
+                toml_dict,
+                domain,
+                450.0;
+                prognostic_land_components = (:canopy, :lake, :snow, :soil),
+                land_use,
+                conservation = true,
+            )
+            land.lake.inland_water_mask .= 1
+            step_land(land)
+        end
+    @test scalar(irrigated_lake.p.drivers.irrigation) == -FT(5e-8)
+    for (a, b) in (
+        (irrigated_lake.p.soil.infiltration, dry_lake.p.soil.infiltration),
+        (irrigated_lake.Y.soil.ϑ_l, dry_lake.Y.soil.ϑ_l),
+        (irrigated_lake.Y.soil.ρe_int, dry_lake.Y.soil.ρe_int),
+        (irrigated_lake.Y.∫F_vol_liq_water_dt, dry_lake.Y.∫F_vol_liq_water_dt),
+        (irrigated_lake.Y.∫F_vol_e_dt, dry_lake.Y.∫F_vol_e_dt),
+    )
+        @test Array(parent(a)) == Array(parent(b))
+    end
+
     # With the optimal LAI model, the crops have the MODIS climatological LAI
-    land_use = LandUse(FT(0.4), FT(0.5))
+    land_use = LandUse(FT(0.4), irrigation(FT(5e-8)))
     cropland_land = LandModel{FT}(
         forcing,
         toml_dict,
@@ -410,9 +430,9 @@ end
     )
     @test cropland_land.canopy.biomass.cropland.crop_fraction ===
           land_use.crop_fraction
+    @test cropland_land.irrigation === land_use.irrigation
     cropland = step_land(cropland_land)
     @test scalar(cropland.p.canopy.biomass.crop_LAI) > 0
-    @test scalar(cropland.p.canopy.soil_moisture_stress.irrigation) > 0
     @test scalar(cropland.Y.∫F_vol_liq_water_dt) ≈ scalar(cropland.Δ_water)
     @test scalar(cropland.Y.∫F_vol_e_dt) ≈ scalar(cropland.Δ_energy)
 
@@ -432,12 +452,11 @@ end
         domain,
         450.0;
         biomass,
-        land_use = LandUse(crop_fraction, FT(0.5)),
+        land_use = LandUse(crop_fraction, irrigation(FT(5e-8))),
     )
     @test :crop_LAI in ClimaLand.auxiliary_vars(carbon_land.canopy.biomass)
 
     # Land use is on by default
     default_land = LandModel{FT}(forcing, LAI, toml_dict, domain, 450.0)
-    @test default_land.canopy.soil_moisture_stress isa
-          Canopy.IrrigatedMoistureStressModel
+    @test default_land.irrigation isa ClimaLand.PrescribedIrrigation
 end

@@ -141,15 +141,27 @@ end
     )
     surface_space = domain.space.surface
     crop_fraction = ClimaLand.Canopy.clm_crop_fraction(surface_space)
-    irrigated_fraction = ClimaLand.Canopy.clm_irrigated_fraction(surface_space)
     @test axes(crop_fraction) == surface_space
-    @test axes(irrigated_fraction) == surface_space
     crop = Array(parent(crop_fraction))
-    irrigated = Array(parent(irrigated_fraction))
-    @test all(0 .<= irrigated .<= crop .<= 1)
-    @test maximum(irrigated) > 0.5
+    @test all(0 .<= crop .<= 1)
+    @test maximum(crop) > 0.5
+
+    # Irrigation in July, in m s^-1, negative into the land
+    irrigation = ClimaLand.prescribed_irrigation_huang2018(surface_space)
+    @test irrigation isa ClimaLand.PrescribedIrrigation{FT}
+    july = ClimaCore.Fields.zeros(surface_space)
+    evaluate!(
+        july,
+        irrigation.irrigation,
+        ITime(0, Second(1), DateTime(2008, 7, 15)),
+    )
+    irrigated = Array(parent(july))
+    @test all(isfinite, irrigated)
+    @test all(irrigated .<= 0)
+    # Up to about 10 mm per day
+    @test -1e-7 < minimum(irrigated) < -3e-8
 
     land_use = ClimaLand.LandUse(surface_space)
     @test Array(parent(land_use.crop_fraction)) == crop
-    @test Array(parent(land_use.irrigated_fraction)) == irrigated
+    @test land_use.irrigation isa ClimaLand.PrescribedIrrigation{FT}
 end

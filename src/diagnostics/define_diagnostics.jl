@@ -247,18 +247,6 @@ function define_diagnostics!(land_model, possible_diags)
             compute_canopy_transpiration!(out, Y, p, t, land_model),
     )
 
-    # Irrigation
-    conditional_add_diagnostic_variable!(
-        possible_diags;
-        short_name = "irr",
-        long_name = "Irrigation",
-        standard_name = "irrigation",
-        units = "kg m^-2 s^-1",
-        comments = "Water applied to the soil surface for irrigated crops, their transpiration beyond that of rainfed crops (flux of water mass, kg of water per m^2 of ground per second).",
-        compute! = (out, Y, p, t) ->
-            compute_irrigation!(out, Y, p, t, land_model),
-    )
-
     ### Canopy - Energy
 
     # Canopy latent heat flux
@@ -773,6 +761,18 @@ function define_diagnostics!(land_model, possible_diags)
         units = "kg m^-2 s^-1",
         comments = "The total flux from precipitation in kg of water per m^2 of ground per second).",
         compute! = (out, Y, p, t) -> compute_precip!(out, Y, p, t, land_model),
+    )
+
+    # Irrigation
+    conditional_add_diagnostic_variable!(
+        possible_diags;
+        short_name = "irr",
+        long_name = "Irrigation",
+        standard_name = "irrigation",
+        units = "kg m^-2 s^-1",
+        comments = "Water applied to the soil surface for irrigation, like rain (flux of water mass, kg of water per m^2 of ground per second, negative into the land like precipitation).",
+        compute! = (out, Y, p, t) ->
+            compute_irrigation!(out, Y, p, t, land_model),
     )
 
     #Air temperature

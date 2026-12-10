@@ -1294,13 +1294,11 @@ function ClimaLand.make_compute_exp_tendency(
             tivs.A0c4_annual.reduction,
         )
         # The tree-cover relation is fitted to annual realized GPP, so the C3
-        # potential is scaled by the realized fAPAR and the soil-moisture stress
-        # of the natural (rainfed) vegetation.
-        βm_rainfed = rainfed_moisture_stress(p, canopy.soil_moisture_stress)
+        # potential is scaled by the realized fAPAR and soil-moisture stress.
         @. dY.canopy.biomass.GPPc3_annual = apply_time_reduction(
             p.canopy.biomass.OptVars.A0_c3 *
             (1 - exp(-parameters.k * Y.canopy.biomass.LAI)) *
-            βm_rainfed,
+            p.canopy.soil_moisture_stress.βm,
             Y.canopy.biomass.GPPc3_annual,
             tivs.GPPc3_annual.reduction,
         )

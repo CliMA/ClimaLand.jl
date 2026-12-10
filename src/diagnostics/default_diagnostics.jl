@@ -464,14 +464,6 @@ end
 function add_diagnostics!(
     diagnostics,
     model::CanopyModel,
-    subcomponent::IrrigatedMoistureStressModel,
-)
-    append!(diagnostics, ["irr"])
-    return nothing
-end
-function add_diagnostics!(
-    diagnostics,
-    model::CanopyModel,
     subcomponent::ClimaLand.PrescribedAtmosphere,
 )
     append!(diagnostics, ["ws"])
@@ -497,6 +489,14 @@ function add_diagnostics!(
 )
     add_diagnostics!(diagnostics, model, subcomponent.lai_model)
     append!(diagnostics, ["cveg"])
+    return nothing
+end
+function add_diagnostics!(
+    diagnostics,
+    model::LandModel,
+    subcomponent::ClimaLand.PrescribedIrrigation,
+)
+    append!(diagnostics, ["irr"])
     return nothing
 end
 # The litter reaches the soil through `p.soil_litter_input`, a variable of the
@@ -600,8 +600,6 @@ function get_possible_diagnostics(model::CanopyModel)
     add_diagnostics!(diagnostics, model, model.boundary_conditions.atmos)
     # Add conditional diagnostics based on biomass model type
     add_diagnostics!(diagnostics, model, model.biomass)
-    # Add conditional diagnostics based on soil moisture stress model type
-    add_diagnostics!(diagnostics, model, model.soil_moisture_stress)
     return diagnostics
 end
 function get_possible_diagnostics(model::SnowModel)
@@ -690,6 +688,8 @@ function get_possible_diagnostics(model::LandModel)
     )
     # Add conditional diagnostics based on biomass model type
     add_diagnostics!(component_diagnostics, model, model.canopy.biomass)
+    # Add conditional diagnostics based on irrigation
+    add_diagnostics!(component_diagnostics, model, model.irrigation)
 
     additional_diagnostics = [
         "swa",
@@ -784,6 +784,7 @@ function get_short_diagnostics(model::LandModel)
         model.soil,
         model.soil.boundary_conditions.top.runoff,
     )
+    add_diagnostics!(component_diagnostics, model, model.irrigation)
 
     return unique!(append!(component_diagnostics, additional_diagnostics))
 end

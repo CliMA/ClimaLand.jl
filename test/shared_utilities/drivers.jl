@@ -102,6 +102,14 @@ end
     p = (; drivers = ClimaLand.initialize_drivers((pp,), coords))
     precip_update!(p, 0.0)
     @test p.drivers.P_liq == sfc_instance .* 0 .- FT(1)
+
+    irrigation =
+        ClimaLand.PrescribedIrrigation{FT}(TimeVaryingInput((t) -> -2.0))
+    p = (; drivers = ClimaLand.initialize_drivers((pp, irrigation), coords))
+    @test keys(p.drivers) == (:P_liq, :irrigation)
+    ClimaLand.make_update_drivers((pp, irrigation))(p, 0.0)
+    @test p.drivers.P_liq == sfc_instance .* 0 .- FT(1)
+    @test p.drivers.irrigation == sfc_instance .* 0 .- FT(2)
 end
 
 @testset "PrescribedAtmosphere and PrescribedRadiativeFluxes show and summary" begin

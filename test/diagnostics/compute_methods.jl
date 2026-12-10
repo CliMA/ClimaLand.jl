@@ -241,6 +241,7 @@ end
     @test "twsa" in names
     @test !("slit" in names)
     @test "irr" in names
+    @test "irr" in Diagnostics.get_short_diagnostics(model)
 end
 
 @testset "LandModel without land use diagnostics compute, FT = $FT" begin
