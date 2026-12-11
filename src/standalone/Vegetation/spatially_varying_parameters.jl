@@ -407,3 +407,42 @@ function clm_tree_share(
     @. tree_share = ifelse(isnan(tree_share), zero(tree_share), tree_share)
     return tree_share
 end
+
+"""
+    clm_crop_fraction(
+        surface_space;
+        regridder_type = :InterpolationsRegridder,
+        extrapolation_bc = (
+            Interpolations.Periodic(),
+            Interpolations.Flat(),
+            Interpolations.Flat(),
+        ),
+        interpolation_method = Interpolations.Constant(),
+    )
+
+Read the fraction of the land under crops in the CLM5 surface data for the year 2000
+onto the `surface_space`, zero over ocean.
+"""
+function clm_crop_fraction(
+    surface_space;
+    regridder_type = :InterpolationsRegridder,
+    extrapolation_bc = (
+        Interpolations.Periodic(),
+        Interpolations.Flat(),
+        Interpolations.Flat(),
+    ),
+    interpolation_method = Interpolations.Constant(),
+)
+    crop_fraction = SpaceVaryingInput(
+        Artifacts.clm_crop_fraction_path(;
+            context = ClimaComms.context(surface_space),
+        ),
+        "crop_fraction",
+        surface_space;
+        regridder_type,
+        regridder_kwargs = (; extrapolation_bc, interpolation_method),
+    )
+    @. crop_fraction =
+        ifelse(isnan(crop_fraction), zero(crop_fraction), crop_fraction)
+    return crop_fraction
+end

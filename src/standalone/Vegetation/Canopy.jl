@@ -465,6 +465,7 @@ end
         rooting_depth = clm_rooting_depth(domain.space.surface),
         height = clm_canopy_height(domain.space.surface),
         tree_share = ClimateTreeShare(),
+        cropland = nothing,
     ) where {FT <: AbstractFloat}
 
 Creates a ZhouOptimalLAIModel (optimal LAI based on Zhou et al. 2025) on the provided domain,
@@ -490,6 +491,8 @@ mirrored into `p.canopy.biomass.area_index.leaf`.
   leaves; by default computed from the simulated climate (`ClimateTreeShare()`), or
   prescribed, e.g. from the natural vegetation of the CLM surface data
   (`clm_tree_share(domain.space.surface)`)
+- `cropland`: `nothing` (the default), or a `CroplandLAI`, e.g.
+  `CroplandLAI(domain.space.surface)`, whose crops cover part of the land
 
 # Example
 ```julia
@@ -509,6 +512,7 @@ function ZhouOptimalLAIModel{FT}(
     rooting_depth = clm_rooting_depth(domain.space.surface),
     height = clm_canopy_height(domain.space.surface),
     tree_share = ClimateTreeShare(),
+    cropland = nothing,
 ) where {FT <: AbstractFloat}
     parameters = OptimalLAIParameters{FT}(toml_dict)
     return ZhouOptimalLAIModel{FT}(
@@ -518,6 +522,7 @@ function ZhouOptimalLAIModel{FT}(
         rooting_depth,
         height,
         tree_share,
+        cropland,
     )
 end
 

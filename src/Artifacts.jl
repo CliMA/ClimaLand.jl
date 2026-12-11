@@ -331,6 +331,23 @@ function clm_crop_fraction_path(; context = nothing)
 end
 
 """
+    huang2018_irrigation_path(; context = nothing)
+
+Return the path to the monthly climatology over 2001–2010 of the irrigation water
+withdrawal and consumption (mm day^-1) of Huang et al. (2018), the mean of four global
+hydrological models, on a 0.5° grid, NaN outside the land cells of the data, with the
+months dated in the year 2000.
+
+Huang, Z., et al. (2018). Reconstruction of global gridded monthly sectoral water
+withdrawals for 1971–2010 and analysis of their spatiotemporal patterns. Hydrology and
+Earth System Sciences, 22, 2117–2133. https://doi.org/10.5194/hess-22-2117-2018
+"""
+function huang2018_irrigation_path(; context = nothing)
+    dir = @clima_artifact("huang2018_irrigation_water_use", context)
+    return joinpath(dir, "huang2018_irrigation_2001_2010.nc")
+end
+
+"""
     xusaatchi_woody_carbon_path(; context = nothing)
 
 Return the path to the 2000-2019 mean carbon of the live woody vegetation, above and

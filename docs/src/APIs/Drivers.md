@@ -7,6 +7,7 @@ CurrentModule = ClimaLand
 ```@docs
 ClimaLand.PrescribedAtmosphere
 ClimaLand.PrescribedPrecipitation
+ClimaLand.PrescribedIrrigation
 ClimaLand.PrescribedRadiativeFluxes
 ClimaLand.CoupledAtmosphere
 ClimaLand.CoupledRadiativeFluxes

@@ -335,6 +335,69 @@ import ClimaUtilities.TimeManager: ITime
             @test eltype(biomass.plant_area_index.SAI) == FT
         end
 
+        @testset "Cropland area indices for FT = $FT" begin
+            domain =
+                Point(; z_sfc = FT(0.0), longlat = (FT(-92.2), FT(38.7441)))
+            space = domain.space.surface
+            crop_fraction = FT(0.4)
+            max_LAI = FT(5)
+            cropland = Canopy.CroplandLAI(
+                crop_fraction,
+                TimeVaryingInput((t) -> FT(3)),
+                max_LAI,
+            )
+            natural = Canopy.ZhouOptimalLAIModel{FT}(domain, toml_dict)
+            model = Canopy.ZhouOptimalLAIModel{FT}(domain, toml_dict; cropland)
+            @test model.cropland === cropland
+            @test :crop_LAI ∉ ClimaLand.auxiliary_vars(natural)
+            @test last(ClimaLand.auxiliary_vars(model)) == :crop_LAI
+            @test length(ClimaLand.auxiliary_types(model)) ==
+                  length(ClimaLand.auxiliary_domain_names(model)) ==
+                  length(ClimaLand.auxiliary_vars(model))
+
+            field(x) = ClimaCore.Fields.zeros(space) .+ x
+            area_index = (;
+                leaf = field(FT(2)),
+                stem = field(FT(0.6)),
+                root = field(FT(1.5)),
+            )
+            p = (;
+                canopy = (; biomass = (; area_index, crop_LAI = field(FT(0))))
+            )
+            scalar(x) = Array(parent(x))[1]
+
+            Canopy.set_cropland_area_indices!(p, FT(0), natural, nothing)
+            @test scalar(area_index.leaf) == FT(2)
+
+            Canopy.set_cropland_area_indices!(p, FT(0), model, cropland)
+            @test scalar(p.canopy.biomass.crop_LAI) == FT(3)
+            @test scalar(area_index.leaf) ≈ FT(0.4 * 3 + 0.6 * 2)
+            # crops are grasses with the maximum LAI of the cropland
+            crop_stem = Canopy.area_index_from_max_lai(max_LAI, 0, model.SAI)
+            crop_root = Canopy.area_index_from_max_lai(max_LAI, 0, model.RAI)
+            @test scalar(area_index.stem) ≈ 0.4 * crop_stem + FT(0.6 * 0.6)
+            @test scalar(area_index.root) ≈ 0.4 * crop_root + FT(0.6 * 1.5)
+
+            # prescribed stem and root area indices are left unchanged
+            prescribed = Canopy.ZhouOptimalLAIModel{FT}(
+                domain,
+                toml_dict;
+                SAI = FT(0.6),
+                RAI = FT(1.5),
+                cropland,
+            )
+            @. area_index.stem = FT(0.6)
+            @. area_index.root = FT(1.5)
+            Canopy.set_cropland_area_indices!(p, FT(0), prescribed, cropland)
+            @test scalar(area_index.stem) == FT(0.6)
+            @test scalar(area_index.root) == FT(1.5)
+
+            # without crops, the natural vegetation is left unchanged, even
+            # where the crop data are missing
+            @test Canopy.weight_by_crop_fraction(FT(0), FT(NaN), FT(2)) == FT(2)
+            @test Canopy.weight_by_crop_fraction(FT(1), FT(3), FT(2)) == FT(3)
+        end
+
         @testset "compute_L_max function (energy-limited only) for FT = $FT" begin
             # Test with typical conditions
             Ao_annual = FT(100.0)   # mol m^-2 yr^-1

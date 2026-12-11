@@ -47,6 +47,9 @@ ClimaLand.land_components
 ClimaLand.lsm_aux_vars
 ClimaLand.lsm_aux_types
 ClimaLand.lsm_aux_domain_names
+ClimaLand.LandUse
+ClimaLand.LandUse(surface_space)
+ClimaLand.prescribed_irrigation_huang2018
 ```
 
 ## Land Hydrology

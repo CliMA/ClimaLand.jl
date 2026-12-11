@@ -9,6 +9,19 @@ main
   The Q10 factor of the maintenance respiration now scales only the root and stem terms, since
   `Rd` has its own temperature response (no change at the default Q10 = 1).
   PR [#2000](https://github.com/CliMA/ClimaLand.jl/pull/2000)
+- ![][badge-✨feature] Land use, on by default in the default `LandModel` constructors
+  (keyword `land_use`, `nothing` to turn it off). Irrigation is a new driver,
+  `PrescribedIrrigation`, that reaches the soil surface like rain, except on lakes, and,
+  like precipitation, is negative into the land (new diagnostic `irr`). By default it is
+  the monthly climatology over 2001–2010 of the irrigation water consumption (the part
+  of the withdrawal that evaporates) of Huang et al. (2018), from the new artifact
+  `huang2018_irrigation_water_use`. With the optimal LAI
+  model, the cropland of the CLM5 surface data for the year 2000 has the MODIS
+  climatological LAI (`Canopy.CroplandLAI`), weighted with the optimal LAI by the crop
+  fraction; an optimal LAI model passed as `biomass` has crops only if built with a
+  `cropland`.
+  Issue [#2002](https://github.com/CliMA/ClimaLand.jl/issues/2002),
+  PR [#2004](https://github.com/CliMA/ClimaLand.jl/pull/2004)
 
 v1.17.0
 ----

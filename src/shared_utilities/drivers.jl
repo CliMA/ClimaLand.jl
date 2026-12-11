@@ -24,6 +24,7 @@ export AbstractAtmosphericDrivers,
     AbstractAtmosphericDrivers,
     PrescribedAtmosphere,
     PrescribedPrecipitation,
+    PrescribedIrrigation,
     PrescribedGroundConditions,
     CoupledAtmosphere,
     PrescribedRadiativeFluxes,
@@ -203,6 +204,24 @@ end
 
 PrescribedPrecipitation{FT}(liquid_precip) where {FT} =
     PrescribedPrecipitation{FT, typeof(liquid_precip)}(liquid_precip)
+
+"""
+    PrescribedIrrigation{FT, I} <: AbstractClimaLandDrivers{FT}
+
+Irrigation prescribed in space and time: the water applied to the land, as a volume
+flux of liquid water per area of land (m s^-1), negative into the land like
+precipitation. A land model with irrigation adds it to the water reaching the soil
+surface.
+$(DocStringExtensions.FIELDS)
+"""
+struct PrescribedIrrigation{FT, I <: AbstractTimeVaryingInput} <:
+       AbstractClimaLandDrivers{FT}
+    "Irrigation (m s^-1), function of time: negative into the land"
+    irrigation::I
+end
+
+PrescribedIrrigation{FT}(irrigation) where {FT} =
+    PrescribedIrrigation{FT, typeof(irrigation)}(irrigation)
 
 """
     CoupledRadiativeFluxes{
@@ -1601,6 +1620,22 @@ function initialize_drivers(a::PrescribedPrecipitation{FT}, coords) where {FT}
 end
 
 """
+    initialize_drivers(a::PrescribedIrrigation{FT}, coords) where {FT}
+
+Creates and returns a NamedTuple for the `PrescribedIrrigation` driver,
+with variable `irrigation`.
+"""
+function initialize_drivers(a::PrescribedIrrigation{FT}, coords) where {FT}
+    keys = (:irrigation,)
+    types = (FT,)
+    domain_names = (:surface,)
+    model_name = :drivers
+    vars =
+        ClimaLand.initialize_vars(keys, types, domain_names, coords, model_name)
+    return vars.drivers
+end
+
+"""
     initialize_drivers(r::AbstractRadiativeDrivers{FT}, coords) where {FT}
 
 Creates and returns a NamedTuple for the radiative fluxes driver,
@@ -1732,6 +1767,19 @@ in the case of a PrescribedPrecipitation.
 function make_update_drivers(a::PrescribedPrecipitation{FT}) where {FT}
     function update_drivers!(p, t)
         evaluate!(p.drivers.P_liq, a.liquid_precip, t)
+    end
+    return update_drivers!
+end
+
+"""
+    make_update_drivers(a::PrescribedIrrigation{FT}) where {FT}
+
+Creates and returns a function which updates the driver variables
+in the case of a PrescribedIrrigation.
+"""
+function make_update_drivers(a::PrescribedIrrigation{FT}) where {FT}
+    function update_drivers!(p, t)
+        evaluate!(p.drivers.irrigation, a.irrigation, t)
     end
     return update_drivers!
 end

@@ -8,6 +8,8 @@ CurrentModule = ClimaLand.Canopy
 
 ```@docs
 ClimaLand.Canopy.ZhouOptimalLAIModel
+ClimaLand.Canopy.CroplandLAI
+ClimaLand.Canopy.CroplandLAI(surface_space)
 ClimaLand.Canopy.OptimalLAIParameters
 ClimaLand.Canopy.OptimalLAIParameters{FT}(toml_dict::CP.ParamDict) where {FT}
 ```
