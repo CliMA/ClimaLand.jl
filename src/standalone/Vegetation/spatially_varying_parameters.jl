@@ -7,6 +7,8 @@ import ClimaUtilities.ClimaArtifacts: @clima_artifact
 import ClimaLand: Artifacts
 
 zeros_to_val(x, v) = x == 0 ? eltype(x)(v) : x
+nans_to_one(x) = isnan(x) ? eltype(x)(1) : x
+nans_to_zero(x) = isnan(x) ? eltype(x)(0) : x
 
 function env_canopy_radiation_parameters(
     surface_space;
@@ -26,7 +28,7 @@ function env_canopy_radiation_parameters(
         surface_space;
         regridder_type,
         regridder_kwargs = (; extrapolation_bc, interpolation_method),
-        file_reader_kwargs = (; preprocess_func = nans_to_one,),
+        file_reader_kwargs = (; preprocess_func = nans_to_zero,),
     )
         α_NIR_leaf = SpaceVaryingInput(
         artifact_path,
@@ -34,7 +36,7 @@ function env_canopy_radiation_parameters(
         surface_space;
         regridder_type,
         regridder_kwargs = (; extrapolation_bc, interpolation_method),
-        file_reader_kwargs = (; preprocess_func = nans_to_one,),
+        file_reader_kwargs = (; preprocess_func = nans_to_zero,),
     )
 
     return (;
@@ -99,7 +101,6 @@ function clm_canopy_radiation_parameters(
 
     # TwoStreamModel parameters
     # Clumping index missing value is NaN - set to 1
-    nans_to_one(x) = isnan(x) ? eltype(x)(1) : x
     Ω = SpaceVaryingInput(
         joinpath(modis_ci_artifact_path, "He_et_al_2012_1x1.nc"),
         "ci",

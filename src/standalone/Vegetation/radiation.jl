@@ -262,7 +262,7 @@ ClimaLand.auxiliary_types(
     FT,
     FT,
 )
-ClimaLand.auxiliary_domain_names(::AbstractRadiationModel)
+ClimaLand.auxiliary_domain_names(m::AbstractRadiationModel) = 
     (:surface, :surface, :surface, :surface, :surface, :surface, :surface)
 
 """
@@ -495,7 +495,7 @@ end
 
 """
     compute_G(
-\        G::CLMGFunction,
+        G::CLMGFunction,
         cosθs,
 
     )
@@ -628,6 +628,7 @@ function compute_fractional_absorbances!(
     p,
     RT::EnvBeerLambertModel{FT},
     LAI,
+    SAI, # not used
     α_soil_PAR,
     α_soil_NIR,
 ) where {FT}
@@ -640,7 +641,6 @@ function compute_fractional_absorbances!(
         RTP.K_diff,
         p.drivers.frac_diff,
         cosθs,
-        RTP.Ω,
         RTP.α_PAR_leaf,
         LAI,
         α_soil_PAR,
@@ -650,7 +650,6 @@ function compute_fractional_absorbances!(
         RTP.K_diff,
         p.drivers.frac_diff,
         cosθs,
-        RTP.Ω,
         RTP.α_NIR_leaf,
         LAI,
         α_soil_NIR,
@@ -778,7 +777,6 @@ function canopy_sw_rt_env_beer_lambert(
     K_diff::FT,
     f_diff::FT,
     cosθs::FT,
-    Ω::FT,
     α_leaf::FT,
     LAI::FT,
     α_g::FT,
@@ -786,17 +784,17 @@ function canopy_sw_rt_env_beer_lambert(
     cosθs = max(cosθs, eps(FT))
     G = compute_G(G_Function, cosθs)
     K_dir = min(G/cosθs, FT(100))
-    T = exp(-K_dir * LAI) * (1 - f_diff) + f_diff * exp(- K_diff * LAI)
-    α_c = α_leaf * (1 - T)
-    gs_sum = T/(1-α_c*α_g)
-    R = α_c + T*α_g*gs_sum
+    T = exp(-K_dir * LAI) * (1 - f_diff) + f_diff * exp(- K_diff * LAI)# T = 1 if no canopy
+    α_c = α_leaf * (1 - T) # zero if no canopy
+    gs_sum = T/(1-α_c*α_g) # T if no canopy
+    R = α_c + T*α_g*gs_sum # a_g if no canopy
     S_abs = (1-α_g)*gs_sum
-    C_abs = (1-α_c-T)*(α_g*gs_sum+1)
+    C_abs = (1-α_c-T)*(α_g*gs_sum+1) # zero if no canopy
     # @assert (1 - α_g) * FT(F_trans) + FT(F_abs) + FT(F_refl) ≈ 1
     return (;
         abs = C_abs,
-        refl = R
-        trans = (1 - C_abs - R)/(1-α_g),
+        refl = R,
+        trans = (1 - C_abs - R)/(1-min(α_g, 1 - eps(FT))),
     )
 end
 

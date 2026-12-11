@@ -616,21 +616,20 @@ function BeerLambertModel{FT}(
 end
 
 
-function EnvBeerLambertModel(domain,
+function EnvBeerLambertModel{FT}(domain,
     toml_dict::CP.ParamDict;
     optical_properties = env_canopy_radiation_parameters(domain.space.surface),
     sum_fvh = toml_dict["sum_fvh"],
-    fh = toml_dict["fh"],
+    fh = toml_dict["f_h"],
     ϵ_canopy = toml_dict["canopy_emissivity"],
     K_lw = toml_dict["canopy_K_lw"],
     K_diff = toml_dict["K_diff"]
-)
-    FT = CP.float_type(toml_dict)
-    
+) where {FT}
+
     # default value for keyword args must be converted manually
     # automatic conversion not possible to Union types
-    α_PAR_leaf = FT.(optical_propertiesα_PAR_leaf)
-    α_NIR_leaf = FT.(optical_propertiesα_NIR_leaf)
+    α_PAR_leaf = FT.(optical_properties.α_PAR_leaf)
+    α_NIR_leaf = FT.(optical_properties.α_NIR_leaf)
     λ_γ_PAR = toml_dict["wavelength_per_PAR_photon"]
     G_Function = EnvGFunction{FT}(fh, sum_fvh)
     parameters =  EnvBeerLambertParameters{
@@ -643,7 +642,7 @@ function EnvBeerLambertModel(domain,
         α_NIR_leaf,
         ϵ_canopy,
       K_lw,
-      K_diff
+      K_diff,
         λ_γ_PAR,
       )
     return EnvBeerLambertModel{FT, typeof(parameters)}(parameters)
