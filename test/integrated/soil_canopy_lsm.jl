@@ -576,6 +576,7 @@ end
 
     # The 2 m temperature is the mean over the surfaces weighted by area
     # fraction and heat conductance
+    @test :screen_level_sums in propertynames(p)
     t2m = ClimaLand.Diagnostics.compute_t2m!(nothing, Y, p, 0.0, model)
     pairs = ClimaLand.Diagnostics.screen_level_pairs(model, Y, p)
     t2m_mean = ClimaLand.screen_level_mean.(

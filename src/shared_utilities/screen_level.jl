@@ -182,3 +182,22 @@ end
     (; weighted, total) = add_screen_level_sums(Val(name), w, s, sums)
     return ifelse(total > 0, weighted / total, getproperty(s, name))
 end
+
+# Accumulate the sums of `screen_level_sums` over the pairs into
+# `p.screen_level_sums`, one pair per kernel, from the last pair to the first
+accumulate_screen_level_sums!(p, name, ::Tuple{}) = nothing
+function accumulate_screen_level_sums!(p, name, pairs::Tuple)
+    sums = accumulate_screen_level_sums!(p, name, Base.tail(pairs))
+    (w, s) = first(pairs)
+    p.screen_level_sums .=
+        screen_level_broadcast(add_screen_level_sums, name, w, s, sums)
+    return p.screen_level_sums
+end
+
+# Lazy broadcast of `f(name, w, s, sums)` over `w`, `s`, and `sums`. The
+# closures hold `name` and absent `sums`, since a broadcast would wrap them in
+# a `Ref`, which allocates.
+screen_level_broadcast(f, name, w, s, ::Nothing) =
+    Base.broadcasted((w, s) -> f(name, w, s, nothing), w, s)
+screen_level_broadcast(f, name, w, s, sums) =
+    Base.broadcasted((w, s, sums) -> f(name, w, s, sums), w, s, sums)

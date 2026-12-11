@@ -1401,11 +1401,9 @@ end
 Compute the screen-level diagnostic `name` (`Val(:T)`, `Val(:q)`, or
 `Val(:u)`) of `land_model` into `out`, allocating it if `out` is `nothing`:
 the mean over its surfaces of `screen_level_pairs`, weighted by area fraction
-and heat conductance (`ClimaLand.screen_level_mean`). Each surface is
-evaluated in its own kernel, so that one kernel never carries the
-reconstructions of several surfaces, each with its own copy of the
-parameters and sub-canopy forcing. The sums over the surfaces after the first
-accumulate in `p.screen_level_sums` of the integrated models.
+and heat conductance (`ClimaLand.screen_level_mean`). The surfaces after the
+first accumulate their sums in `p.screen_level_sums` of the integrated models,
+one surface per kernel.
 """
 function compute_screen_level!(out, Y, p, name::Val, land_model)
     if isnothing(out)
@@ -1413,9 +1411,9 @@ function compute_screen_level!(out, Y, p, name::Val, land_model)
         fill!(field_values(out), NaN) # fill with NaNs, even over the ocean
     end
     pairs = screen_level_pairs(land_model, Y, p)
-    sums = accumulate_screen_level_sums!(p, name, Base.tail(pairs))
+    sums = ClimaLand.accumulate_screen_level_sums!(p, name, Base.tail(pairs))
     (w, s) = first(pairs)
-    out .= screen_level_broadcast(
+    out .= ClimaLand.screen_level_broadcast(
         ClimaLand.finish_screen_level_mean,
         name,
         w,
@@ -1424,30 +1422,6 @@ function compute_screen_level!(out, Y, p, name::Val, land_model)
     )
     return out
 end
-
-# Accumulate the sums of `ClimaLand.screen_level_sums` over the pairs into
-# `p.screen_level_sums`, one pair per kernel, from the last pair to the first
-accumulate_screen_level_sums!(p, name, ::Tuple{}) = nothing
-function accumulate_screen_level_sums!(p, name, pairs::Tuple)
-    sums = accumulate_screen_level_sums!(p, name, Base.tail(pairs))
-    (w, s) = first(pairs)
-    p.screen_level_sums .= screen_level_broadcast(
-        ClimaLand.add_screen_level_sums,
-        name,
-        w,
-        s,
-        sums,
-    )
-    return p.screen_level_sums
-end
-
-# Lazy broadcast of `f(name, w, s, sums)` over `w`, `s`, and `sums`. The
-# closures hold `name` and absent `sums`, since a broadcast would wrap them in
-# a `Ref`, which allocates.
-screen_level_broadcast(f, name, w, s, ::Nothing) =
-    Base.broadcasted((w, s) -> f(name, w, s, nothing), w, s)
-screen_level_broadcast(f, name, w, s, sums) =
-    Base.broadcasted((w, s, sums) -> f(name, w, s, sums), w, s, sums)
 
 const ScreenLevelModels = Union{
     EnergyHydrology,

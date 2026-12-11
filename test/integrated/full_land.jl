@@ -1000,6 +1000,7 @@ end
     # and lie between the surface and atmospheric values
     (; u, p, t) = simulation_with_lake._integrator
     model = land_with_lake
+    @test :screen_level_sums in propertynames(p)
     t2m = ClimaLand.Diagnostics.compute_t2m!(nothing, u, p, t, model)
     q2m = ClimaLand.Diagnostics.compute_q2m!(nothing, u, p, t, model)
     u10m = ClimaLand.Diagnostics.compute_u10m!(nothing, u, p, t, model)
