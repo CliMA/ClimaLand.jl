@@ -16,6 +16,19 @@ import Thermodynamics
 using Dates
 using Statistics
 
+# Bytes allocated by the in-place 2 m temperature diagnostic, measured in a
+# function of its own, since an inline `@allocated` depends on the inlining
+# budget of the caller. Unoptimized code (`-O0`) allocates per point, and
+# kernel launches allocate on GPUs, so the count is only meaningful in
+# optimized CPU runs.
+@noinline function t2m_allocations(out, Y, p, t, model)
+    ClimaLand.Diagnostics.compute_t2m!(out, Y, p, t, model)
+    return @allocated ClimaLand.Diagnostics.compute_t2m!(out, Y, p, t, model)
+end
+measure_allocations() =
+    ClimaComms.device() isa ClimaComms.AbstractCPUDevice &&
+    Base.JLOptions().opt_level >= 1
+
 @testset "define_diagnostics! tests" begin
     @test ClimaLand.Diagnostics.ALL_DIAGNOSTICS isa Dict
     empty!(ClimaLand.Diagnostics.ALL_DIAGNOSTICS)
@@ -345,6 +358,8 @@ end
         t2m2 = copy(t2m)
         ClimaLand.Diagnostics.compute_t2m!(t2m2, u, p, t, model)
         @test parent(t2m2) == parent(t2m)
+        measure_allocations() &&
+            @test t2m_allocations(t2m2, u, p, t, model) == 0
     end
 
     @testset "LandModel diagnostics" begin

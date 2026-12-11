@@ -1323,25 +1323,24 @@ end
     screen_level_pairs(land_model, Y, p)
 
 Return the tuple of `(area fraction, screen-level values)` pairs of the
-surfaces of `land_model` that exchange with the atmosphere, each as a lazy
-broadcast of a `Tuple` over a field of the values, for
-`ClimaLand.screen_level_mean`. The soil and
-snow of a `LandModel` are weighted by the bare soil and snow cover fractions,
-the canopy covers the whole area where plants are present
-(`Canopy.plants_present`) and none elsewhere, since its fluxes are zero there,
-and lakes are not included. Below a canopy, the soil and snow profiles are
-reconstructed toward the canopy-air state their flux solves were forced with
-(`Canopy.subcanopy_forcing`).
+surfaces of `land_model` that exchange with the atmosphere, for
+`ClimaLand.screen_level_mean`: a field, lazy broadcast, or number paired with
+the lazy broadcast of `screen_level`. The soil and snow of a `LandModel` are
+weighted by the bare soil and snow cover fractions, the canopy covers the
+whole area where plants are present (`Canopy.plants_present`) and none
+elsewhere, since its fluxes are zero there, and lakes are not included. Below
+a canopy, the soil and snow profiles are reconstructed toward the canopy-air
+state their flux solves were forced with (`Canopy.subcanopy_forcing`).
 """
 screen_level_pairs(
     model::Union{EnergyHydrology{FT}, SnowModel{FT}, CanopyModel{FT}},
     Y,
     p,
-) where {FT} = (weighted_screen_level(FT(1), screen_level(model, Y, p)),)
+) where {FT} = ((FT(1), screen_level(model, Y, p)),)
 function screen_level_pairs(model::SoilCanopyModel{FT}, Y, p) where {FT}
     soil_forcing = ClimaLand.ground_forcing(model, Y, p)
     return (
-        weighted_screen_level(
+        (
             FT(1),
             screen_level(
                 model.soil,
@@ -1351,26 +1350,20 @@ function screen_level_pairs(model::SoilCanopyModel{FT}, Y, p) where {FT}
                 q_atmos = soil_forcing.q_atmos,
             ),
         ),
-        weighted_screen_level(
-            canopy_weight(model.canopy, p),
-            screen_level(model.canopy, Y, p),
-        ),
+        (canopy_weight(model.canopy, p), screen_level(model.canopy, Y, p)),
     )
 end
 function screen_level_pairs(model::SoilSnowModel{FT}, Y, p) where {FT}
     scf = p.snow.snow_cover_fraction
     return (
-        weighted_screen_level(
-            @.(lazy(1 - scf)),
-            screen_level(model.soil, Y, p),
-        ),
-        weighted_screen_level(scf, screen_level(model.snow, Y, p)),
+        (@.(lazy(1 - scf)), screen_level(model.soil, Y, p)),
+        (scf, screen_level(model.snow, Y, p)),
     )
 end
 function screen_level_pairs(model::LandModel{FT}, Y, p) where {FT}
     forcing = ClimaLand.ground_forcing(model, Y, p)
     return (
-        weighted_screen_level(
+        (
             p.bare_soil_fraction,
             screen_level(
                 model.soil,
@@ -1380,11 +1373,8 @@ function screen_level_pairs(model::LandModel{FT}, Y, p) where {FT}
                 q_atmos = forcing.q_atmos,
             ),
         ),
-        weighted_screen_level(
-            canopy_weight(model.canopy, p),
-            screen_level(model.canopy, Y, p),
-        ),
-        weighted_screen_level(
+        (canopy_weight(model.canopy, p), screen_level(model.canopy, Y, p)),
+        (
             p.snow.snow_cover_fraction,
             screen_level(
                 model.snow,
@@ -1405,33 +1395,32 @@ function canopy_weight(canopy::CanopyModel{FT}, p) where {FT}
     )
 end
 
-# Lazy broadcast of the pair (weight, screen-level values). The values of
-# each surface are evaluated into their own field first, so that one kernel
-# never carries the reconstructions of several surfaces, each with its own
-# copy of the parameters and sub-canopy forcing
-function weighted_screen_level(w, s)
-    values = Base.materialize(s) # Allocates
-    return @. lazy(tuple(w, values))
-end
-
 """
     compute_screen_level!(out, Y, p, name::Val, land_model)
 
 Compute the screen-level diagnostic `name` (`Val(:T)`, `Val(:q)`, or
 `Val(:u)`) of `land_model` into `out`, allocating it if `out` is `nothing`:
 the mean over its surfaces of `screen_level_pairs`, weighted by area fraction
-and heat conductance (`ClimaLand.screen_level_mean`).
+and heat conductance (`ClimaLand.screen_level_mean`). The surfaces after the
+first accumulate their sums in `p.screen_level_sums` of the integrated models,
+one surface per kernel.
 """
 function compute_screen_level!(out, Y, p, name::Val, land_model)
-    pairs = screen_level_pairs(land_model, Y, p)
     if isnothing(out)
         out = zeros(axes(p.drivers.T)) # Allocates
         fill!(field_values(out), NaN) # fill with NaNs, even over the ocean
-        out .= ClimaLand.screen_level_mean.(name, pairs...)
-        return out
-    else
-        out .= ClimaLand.screen_level_mean.(name, pairs...)
     end
+    pairs = screen_level_pairs(land_model, Y, p)
+    sums = ClimaLand.accumulate_screen_level_sums!(p, name, Base.tail(pairs))
+    (w, s) = first(pairs)
+    out .= ClimaLand.screen_level_broadcast(
+        ClimaLand.finish_screen_level_mean,
+        name,
+        w,
+        s,
+        sums,
+    )
+    return out
 end
 
 const ScreenLevelModels = Union{

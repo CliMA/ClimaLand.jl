@@ -295,6 +295,19 @@ function check_ocean_values_Y(Y, binary_mask; val = 0.0)
 end
 
 
+# Bytes allocated by the in-place 2 m temperature diagnostic, measured in a
+# function of its own, since an inline `@allocated` depends on the inlining
+# budget of the caller. Unoptimized code (`-O0`) allocates per point, and
+# kernel launches allocate on GPUs, so the count is only meaningful in
+# optimized CPU runs.
+@noinline function t2m_allocations(out, Y, p, t, model)
+    ClimaLand.Diagnostics.compute_t2m!(out, Y, p, t, model)
+    return @allocated ClimaLand.Diagnostics.compute_t2m!(out, Y, p, t, model)
+end
+measure_allocations() =
+    ClimaComms.device() isa ClimaComms.AbstractCPUDevice &&
+    Base.JLOptions().opt_level >= 1
+
 @testset "Global LandModel tests" begin
     context = ClimaComms.context()
     nelements = (101, 15)
@@ -987,9 +1000,13 @@ end
     # and lie between the surface and atmospheric values
     (; u, p, t) = simulation_with_lake._integrator
     model = land_with_lake
+    @test :screen_level_sums in propertynames(p)
     t2m = ClimaLand.Diagnostics.compute_t2m!(nothing, u, p, t, model)
     q2m = ClimaLand.Diagnostics.compute_q2m!(nothing, u, p, t, model)
     u10m = ClimaLand.Diagnostics.compute_u10m!(nothing, u, p, t, model)
+    # The surfaces are evaluated in place, one per kernel
+    measure_allocations() &&
+        @test t2m_allocations(copy(t2m), u, p, t, model) == 0
     T_sfc = (
         Array(parent(p.soil.turbulent_fluxes.T_sfc))[:],
         Array(parent(p.canopy.turbulent_fluxes.T_sfc))[:],

@@ -519,6 +519,7 @@ function lsm_aux_vars(m::LandModel)
         :α_ground,
         :bare_soil_fraction,
         :lake_fraction,
+        :screen_level_sums,
     )
     base =
         has_root_dryness_norm(m.canopy) ? (base..., :root_dryness_norm) : base
@@ -562,6 +563,7 @@ function lsm_aux_types(m::LandModel{FT}) where {FT}
         NamedTuple{(:PAR, :NIR), Tuple{FT, FT}},
         FT,
         FT,
+        NamedTuple{(:weighted, :total), Tuple{FT, FT}},
     )
     base = has_root_dryness_norm(m.canopy) ? (base..., FT) : base
     base = has_soil_litter_input(m.canopy.biomass) ? (base..., FT) : base
@@ -594,6 +596,7 @@ function lsm_aux_domain_names(m::LandModel)
         :surface,
         :surface,
         :subsurface,
+        :surface,
         :surface,
         :surface,
         :surface,
