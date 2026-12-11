@@ -6,7 +6,7 @@
 
 # Specifically, we'll use non-default parameterizations for two canopy components:
 # - energy model: from the default `BigLeafEnergyModel` to `PrescribedCanopyTempModel`
-# - radiative transfer: from the default `TwoStreamModel` to `BeerLambertModel`
+# - radiative transfer: from the default `EnvBeerLambertModel` to `BeerLambertModel`
 
 # First import the Julia packages we'll need.
 import ClimaParams as CP

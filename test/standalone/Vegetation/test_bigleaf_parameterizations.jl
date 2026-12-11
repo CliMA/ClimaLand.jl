@@ -4,16 +4,15 @@ ClimaComms.@import_required_backends
 import ClimaParams as CP
 using ClimaLand.Canopy
 using Thermodynamics
-
+using ClimaCore
 import ClimaLand
 import ClimaLand.Parameters as LP
-
+using Dates
 
 for FT in (Float32, Float64)
-
+    toml_dict = LP.create_toml_dict(FT)
+    earth_param_set = LP.LandParameters(toml_dict)
     @testset "Big Leaf Parameterizations, FT = $FT" begin
-        toml_dict = LP.create_toml_dict(FT)
-        earth_param_set = LP.LandParameters(toml_dict)
         # Test with defaults
         ARparams = AutotrophicRespirationParameters(toml_dict)
         RTparams = BeerLambertParameters(
@@ -312,4 +311,59 @@ for FT in (Float32, Float64)
         )
 
     end
+    @testset "Environmental BL, FT = $FT" begin
+        domain = ClimaLand.Domains.global_box_domain(FT)
+        BL_model = ClimaLand.Canopy.EnvBeerLambertModel{FT}(
+            ClimaLand.Domains.obtain_surface_domain(domain),
+            toml_dict,
+        )
+        cds = ClimaLand.Domains.coordinates(domain)
+        latitude = cds.surface.lat
+        longitude = cds.surface.long
+        insol_params = earth_param_set.insol_params
+        cos_zenith_angle =
+            (t, s) -> ClimaLand.default_cos_zenith_angle(
+                t,
+                s;
+                latitude = latitude,
+                longitude = longitude,
+                insol_params = insol_params,
+            )
+        t = 0
+        s = DateTime(2008)+Month(3)
+        μ = Base.materialize(cos_zenith_angle(t, s))
+        α_g = FT(0.2)
+        LAI = FT(1)
+        f_diff = FT(0.4)
+        @test BL_model.parameters.G_Function isa ClimaLand.Canopy.EnvGFunction
+        G = ClimaCore.Fields.zeros(domain.space.surface)
+        @. G =
+            (1 - toml_dict["sum_fvh"]) * 1/2 +
+            toml_dict["f_h"] * μ +
+            (toml_dict["sum_fvh"] - toml_dict["f_h"]) * 2/π * sin(acos(μ))
+        land_mask = Array(parent(domain.space.surface.grid.mask.is_active))[:]
+        @test all(
+            Array(parent(G))[land_mask] .-
+            Array(parent(compute_G.(BL_model.parameters.G_Function, μ)))[land_mask] .==
+            0,
+        )
+        @test all(Array(parent(G))[land_mask] .> 0)
+        output = ClimaLand.Canopy.canopy_sw_rt_env_beer_lambert.(
+            BL_model.parameters.G_Function,
+            BL_model.parameters.K_diff,
+            f_diff,
+            μ,
+            BL_model.parameters.α_PAR_leaf,
+            LAI,
+            α_g,
+        )
+        residual = 1 .- output.refl .- (output.abs .+ output.trans .* (1-α_g))
+        @test all(abs.(Array(parent(residual))[land_mask]) .< eps(FT)*10)
+        p = (;
+            canopy = (; radiative_transfer = (; par = (; abs = FT(2.0),))),
+            biomass = (; area_index = (; leaf = LAI, stem = FT(1))),
+        )
+        @test ClimaLand.Canopy.leaf_fAPAR(p, BL_model) == FT(2.0)
+    end
+
 end
