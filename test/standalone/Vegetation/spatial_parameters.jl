@@ -158,8 +158,8 @@ end
     irrigated = Array(parent(july))
     @test all(isfinite, irrigated)
     @test all(irrigated .<= 0)
-    # Up to about 10 mm per day
-    @test -1e-7 < minimum(irrigated) < -3e-8
+    # Up to about 4 mm per day
+    @test -6e-8 < minimum(irrigated) < -3e-8
 
     land_use = ClimaLand.LandUse(surface_space)
     @test Array(parent(land_use.crop_fraction)) == crop

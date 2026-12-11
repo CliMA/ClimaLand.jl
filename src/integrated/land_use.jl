@@ -41,7 +41,7 @@ LandUse(
 """
     prescribed_irrigation_huang2018(
         surface_space;
-        varname = "withdrawal",
+        varname = "consumption",
         time_interpolation_method = LinearInterpolation(
             PeriodicCalendar(Year(1), DateTime(2000)),
         ),
@@ -51,11 +51,11 @@ LandUse(
     )
 
 The irrigation (`PrescribedIrrigation`) on the `surface_space` from the monthly
-climatology over 2001–2010 of the irrigation water withdrawal of Huang et al. (2018), the
+climatology over 2001–2010 of the irrigation water consumption of Huang et al. (2018), the
 mean of four global hydrological models, repeated every year; zero where there are no
-data. The withdrawal is the water taken for irrigation, so it includes what is lost on the
-way to the fields. `varname = "consumption"` gives instead the part of the withdrawal that
-evaporates.
+data. The consumption is the part of the water taken for irrigation that evaporates; the
+rest returns to rivers and aquifers, which the land model does not have.
+`varname = "withdrawal"` gives instead all the water taken.
 
 Huang, Z., et al. (2018). Reconstruction of global gridded monthly sectoral water
 withdrawals for 1971–2010 and analysis of their spatiotemporal patterns. Hydrology and
@@ -63,7 +63,7 @@ Earth System Sciences, 22, 2117–2133. https://doi.org/10.5194/hess-22-2117-201
 """
 function prescribed_irrigation_huang2018(
     surface_space;
-    varname = "withdrawal",
+    varname = "consumption",
     time_interpolation_method = LinearInterpolation(
         PeriodicCalendar(Year(1), DateTime(2000)),
     ),
