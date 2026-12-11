@@ -1,3 +1,21 @@
+[K_diff]
+value = 0.226
+type = "float"
+description = "unitless; the inverse of the e-folding scale for how LAI impacts transmission of diffuse light within a canopy"
+tag = "EnvBeerLambert"
+
+[f_h]
+value = 0.012
+type = "float"
+description = "unitless; the fraction of horizontal leaves in the canopy"
+tag = "EnvBeerLambert"
+
+[sum_fvh]
+value = 0.645
+type = "float"
+description = "unitless; the fraction of non-spherically distributed leaves in the canopy"
+tag = "EnvBeerLambert"
+
 # Moisture stress models
 [moisture_stress_c]
 value = 0.759

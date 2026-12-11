@@ -794,7 +794,7 @@ end
     ClimaLand.Canopy.update_photosynthesis!(p, Y, model, land.canopy)
     (; parameters, constants) = model
     thermo_params = LP.thermodynamic_parameters(land.canopy.earth_param_set)
-    fAPAR = ClimaLand.Canopy.leaf_fAPAR(p)
+    fAPAR = ClimaLand.Canopy.leaf_fAPAR(p, land.canopy.radiative_transfer)
     APAR = @. ClimaLand.Canopy.compute_APAR_canopy_moles(
         fAPAR,
         p.canopy.radiative_transfer.par_d,
