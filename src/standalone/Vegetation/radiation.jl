@@ -138,7 +138,9 @@ end
 function EnvBeerLambertModel{FT}(
     parameters::EnvBeerLambertParameters{FT},
 ) where {FT <: AbstractFloat}
-    return EnvBeerLambertModel{eltype(parameters), typeof(parameters)}(parameters)
+    return EnvBeerLambertModel{eltype(parameters), typeof(parameters)}(
+        parameters,
+    )
 end
 
 """
@@ -251,9 +253,7 @@ Base.broadcastable(RT::AbstractRadiationModel) = tuple(RT)
 ClimaLand.name(model::AbstractRadiationModel) = :radiative_transfer
 ClimaLand.auxiliary_vars(model::AbstractRadiationModel) =
     (:nir_d, :par_d, :nir, :par, :LW_n, :SW_n, :ϵ)
-ClimaLand.auxiliary_types(
-    model::AbstractRadiationModel{FT},
-) where {FT} = (
+ClimaLand.auxiliary_types(model::AbstractRadiationModel{FT}) where {FT} = (
     FT,
     FT,
     NamedTuple{(:abs, :refl, :trans), Tuple{FT, FT, FT}},
@@ -262,7 +262,7 @@ ClimaLand.auxiliary_types(
     FT,
     FT,
 )
-ClimaLand.auxiliary_domain_names(m::AbstractRadiationModel) = 
+ClimaLand.auxiliary_domain_names(m::AbstractRadiationModel) =
     (:surface, :surface, :surface, :surface, :surface, :surface, :surface)
 
 """
@@ -518,7 +518,7 @@ function compute_G(G::EnvGFunction, cosθs::FT) where {FT}
     sum_fvh = G.sum_fvh
     fh = G.fh
     μ = cosθs
-    return fh* μ + (1-sum_fvh) * 1/2 + (sum_fvh - fh) * 2/π * sin(acos(μ))
+    return fh * μ + (1-sum_fvh) * 1/2 + (sum_fvh - fh) * 2/π * sin(acos(μ))
 end
 
 """
@@ -634,7 +634,7 @@ function compute_fractional_absorbances!(
 ) where {FT}
     RTP = RT.parameters
     cosθs = p.drivers.cosθs
-#TODO    # Leaves and stems are treated as randomly mixed canopy elements with
+    #TODO    # Leaves and stems are treated as randomly mixed canopy elements with
     # plant-area-weighted optical properties (Sellers et al., 1996)
     @. p.canopy.radiative_transfer.par = canopy_sw_rt_env_beer_lambert(
         RTP.G_Function,

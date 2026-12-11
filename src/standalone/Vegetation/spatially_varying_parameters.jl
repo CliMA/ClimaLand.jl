@@ -21,7 +21,7 @@ function env_canopy_radiation_parameters(
     interpolation_method = Interpolations.Constant(),
 )
     context = ClimaComms.context(surface_space)
-    artifact_path = "/home/kdeck/albedo_project/leaf_optical_properties.nc"
+    artifact_path = ClimaLand.Artifacts.leaf_optical_properties_path()
     α_PAR_leaf = SpaceVaryingInput(
         artifact_path,
         "par_albedo",
@@ -30,7 +30,7 @@ function env_canopy_radiation_parameters(
         regridder_kwargs = (; extrapolation_bc, interpolation_method),
         file_reader_kwargs = (; preprocess_func = nans_to_zero,),
     )
-        α_NIR_leaf = SpaceVaryingInput(
+    α_NIR_leaf = SpaceVaryingInput(
         artifact_path,
         "nir_albedo",
         surface_space;
@@ -39,10 +39,7 @@ function env_canopy_radiation_parameters(
         file_reader_kwargs = (; preprocess_func = nans_to_zero,),
     )
 
-    return (;
-        α_PAR_leaf = α_PAR_leaf,
-        α_NIR_leaf = α_NIR_leaf,
-    )
+    return (; α_PAR_leaf = α_PAR_leaf, α_NIR_leaf = α_NIR_leaf)
 end
 
 """

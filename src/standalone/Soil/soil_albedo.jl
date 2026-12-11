@@ -113,11 +113,11 @@ CLM reference: Lawrence, P.J., and Chase, T.N. 2007. Representing a MODIS consis
 (CLM 3.0). J. Geophys. Res. 112:G01023. DOI:10.1029/2006JG000168.
 """
 function albedo_from_moisture(
-    θ_sfc::FT,
+    S_sfc::FT,
     albedo_dry::FT,
     albedo_wet::FT,
 ) where {FT}
-    return min(max(albedo_wet + (FT(0.11) -FT(0.4) * θ_sfc),albedo_wet), albedo_dry)
+    return (1 - S_sfc) * albedo_dry + S_sfc * albedo_wet
 end
 
 
@@ -187,10 +187,13 @@ function update_albedo!(
         # in the case where no layer is centered above boundary, use the values of the top layer
         θ_sfc = ClimaLand.Domains.top_center_to_surface(p.soil.θ_l)
     end
+    ν_sfc = ClimaLand.Domains.top_center_to_surface(model_parameters.ν)
+    θ_r_sfc = ClimaLand.Domains.top_center_to_surface(model_parameters.θ_r)
+    S_sfc = @. lazy(effective_saturation(ν_sfc, θ_sfc, θ_r_sfc))
     @. p.soil.PAR_albedo =
-        albedo_from_moisture(θ_sfc, PAR_albedo_dry, PAR_albedo_wet)
+        albedo_from_moisture(S_sfc, PAR_albedo_dry, PAR_albedo_wet)
     @. p.soil.NIR_albedo =
-        albedo_from_moisture(θ_sfc, NIR_albedo_dry, NIR_albedo_wet)
+        albedo_from_moisture(S_sfc, NIR_albedo_dry, NIR_albedo_wet)
 end
 
 """

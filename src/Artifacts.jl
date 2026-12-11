@@ -308,6 +308,17 @@ function clm_tree_share_path(; context = nothing)
 end
 
 """
+    leaf_optical_properties_path(; context = nothing)
+
+Return the path to the optical properties of the leaves under an environmentally
+informed Beer-Lambert model.
+"""
+function leaf_optical_properties_path(; context = nothing)
+    dir = @clima_artifact("leaf_optical_properties", context)
+    return joinpath(dir, "leaf_optical_properties.nc")
+end
+
+"""
     optimal_lai_state_path(; context = nothing)
 
 Return the path to the states of `ZhouOptimalLAIModel` on the first day of each month
