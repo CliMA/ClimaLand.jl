@@ -373,7 +373,7 @@ end
     shallow = step_land(
         irrigated_land;
         soil_water = (θ_low, θ_high, ν, z) ->
-            ifelse(z < -1, ν + FT(0.001), θ_low),
+            ifelse(z < -1, ν + oftype(ν, 0.001), θ_low),
     )
     @test scalar(shallow.p.soil.R_s) > 0
     @test scalar(shallow.Y.∫F_vol_liq_water_dt) ≈ scalar(shallow.Δ_water)
