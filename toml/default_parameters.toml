@@ -1,3 +1,21 @@
+[K_diff]
+value = 0.229
+type = "float"
+description = "unitless."
+tag = "EnvBeerLambert"
+
+[f_h]
+value = 0.013
+type = "float"
+description = "unitless."
+tag = "EnvBeerLambert"
+
+[sum_fvh]
+value = 0.636
+type = "float"
+description = "unitless."
+tag = "EnvBeerLambert"
+
 # Moisture stress models
 [moisture_stress_c]
 value = 0.759

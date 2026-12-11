@@ -8,6 +8,41 @@ import ClimaLand: Artifacts
 
 zeros_to_val(x, v) = x == 0 ? eltype(x)(v) : x
 
+function env_canopy_radiation_parameters(
+    surface_space;
+    regridder_type = :InterpolationsRegridder,
+    extrapolation_bc = (
+        Interpolations.Periodic(),
+        Interpolations.Flat(),
+        Interpolations.Flat(),
+    ),
+    interpolation_method = Interpolations.Constant(),
+)
+    context = ClimaComms.context(surface_space)
+    artifact_path = "/home/kdeck/albedo_project/leaf_optical_properties.nc"
+    α_PAR_leaf = SpaceVaryingInput(
+        artifact_path,
+        "par_albedo",
+        surface_space;
+        regridder_type,
+        regridder_kwargs = (; extrapolation_bc, interpolation_method),
+        file_reader_kwargs = (; preprocess_func = nans_to_one,),
+    )
+        α_NIR_leaf = SpaceVaryingInput(
+        artifact_path,
+        "nir_albedo",
+        surface_space;
+        regridder_type,
+        regridder_kwargs = (; extrapolation_bc, interpolation_method),
+        file_reader_kwargs = (; preprocess_func = nans_to_one,),
+    )
+
+    return (;
+        α_PAR_leaf = α_PAR_leaf,
+        α_NIR_leaf = α_NIR_leaf,
+    )
+end
+
 """
     clm_canopy_radiation_parameters(
         surface_space;
