@@ -1,3 +1,11 @@
+[leaf_optical_properties]
+git-tree-sha1 = "c64eeef576152a27b37f261cdd6a8d0a7cb2436f"
+
+    [[leaf_optical_properties.download]]
+    sha256 = "90eeb76f21165210fce3cbfd4fd8166bd1324ad998d08c30cd18e682163f6cf0"
+    size = 114303
+    url = "https://caltech.box.com/shared/static/gsh6nwda97wusefljyf2ubq9lx8ih7l3.gz"
+
 [grace]
 git-tree-sha1 = "8c88b9173eb593cff61b181aa15cd17eeb1c9520"
 

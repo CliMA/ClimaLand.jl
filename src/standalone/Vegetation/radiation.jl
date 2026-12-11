@@ -1,5 +1,7 @@
 export BeerLambertParameters,
     BeerLambertModel,
+    EnvBeerLambertParameters,
+    EnvBeerLambertModel,
     TwoStreamParameters,
     TwoStreamModel,
     canopy_radiant_energy_fluxes!,
@@ -30,6 +32,15 @@ end
 
 # Make the ConstantGFunction broadcastable
 Base.broadcastable(G::ConstantGFunction) = tuple(G)
+
+struct EnvGFunction{FT} <: AbstractGFunction{FT}
+    "Leaf angle distribution value (unitless)"
+    fh::FT
+    sum_fvh::FT
+end
+
+# Make the EnvGFunction broadcastable
+Base.broadcastable(G::EnvGFunction) = tuple(G)
 
 """
     CLMGFunction
@@ -94,6 +105,42 @@ function BeerLambertModel{FT}(
     parameters::BeerLambertParameters{FT},
 ) where {FT <: AbstractFloat}
     return BeerLambertModel{eltype(parameters), typeof(parameters)}(parameters)
+end
+
+Base.@kwdef struct EnvBeerLambertParameters{
+    FT <: AbstractFloat,
+    G <: EnvGFunction,
+    F <: Union{FT, ClimaCore.Fields.Field},
+}
+    "PAR leaf reflectance (unitless)"
+    α_PAR_leaf::F
+    "NIR leaf reflectance"
+    α_NIR_leaf::F
+    "Emissivity of the canopy"
+    ϵ_canopy::FT
+    "Extinction coefficient for longwave"
+    K_lw::FT
+    "Diffuse extinction coefficient"
+    K_diff::FT
+    "Typical wavelength per PAR photon (m)"
+    λ_γ_PAR::FT
+    "Leaf angle distribution function"
+    G_Function::G
+end
+
+Base.eltype(::EnvBeerLambertParameters{FT}) where {FT} = FT
+
+struct EnvBeerLambertModel{FT, BLP <: EnvBeerLambertParameters{FT}} <:
+       AbstractRadiationModel{FT}
+    parameters::BLP
+end
+
+function EnvBeerLambertModel{FT}(
+    parameters::EnvBeerLambertParameters{FT},
+) where {FT <: AbstractFloat}
+    return EnvBeerLambertModel{eltype(parameters), typeof(parameters)}(
+        parameters,
+    )
 end
 
 """
@@ -204,11 +251,9 @@ end
 Base.broadcastable(RT::AbstractRadiationModel) = tuple(RT)
 
 ClimaLand.name(model::AbstractRadiationModel) = :radiative_transfer
-ClimaLand.auxiliary_vars(model::Union{BeerLambertModel, TwoStreamModel}) =
+ClimaLand.auxiliary_vars(model::AbstractRadiationModel) =
     (:nir_d, :par_d, :nir, :par, :LW_n, :SW_n, :ϵ)
-ClimaLand.auxiliary_types(
-    model::Union{BeerLambertModel{FT}, TwoStreamModel{FT}},
-) where {FT} = (
+ClimaLand.auxiliary_types(model::AbstractRadiationModel{FT}) where {FT} = (
     FT,
     FT,
     NamedTuple{(:abs, :refl, :trans), Tuple{FT, FT, FT}},
@@ -217,7 +262,7 @@ ClimaLand.auxiliary_types(
     FT,
     FT,
 )
-ClimaLand.auxiliary_domain_names(::Union{BeerLambertModel, TwoStreamModel}) =
+ClimaLand.auxiliary_domain_names(m::AbstractRadiationModel) =
     (:surface, :surface, :surface, :surface, :surface, :surface, :surface)
 
 """
@@ -439,10 +484,10 @@ end
     compute_G(
         G::ConstantGFunction,
         _,
-    )
-
-Returns the constant leaf angle distribution value for the given G function.
-Takes in an arbitrary value for the cosine of the solar zenith angle, which is not used.
+     )
+    
+uReturns the constant leaf angle distribution value for the given G function.
+Takes in an arbitrary value for the cosine of the solar zenith angle, whichm is not used.
 """
 function compute_G(G::ConstantGFunction, _)
     return G.ld
@@ -452,6 +497,7 @@ end
     compute_G(
         G::CLMGFunction,
         cosθs,
+
     )
 
 Returns the leaf angle distribution value for CLM G function as a function of the
@@ -466,6 +512,13 @@ function compute_G(G::CLMGFunction, cosθs::FT) where {FT}
     ϕ1 = 0.5 - 0.633 * χl - 0.33 * χl^2
     ϕ2 = 0.877 * (1 - 2 * ϕ1)
     return FT(ϕ1 + ϕ2 * max(cosθs, 0))
+end
+
+function compute_G(G::EnvGFunction, cosθs::FT) where {FT}
+    sum_fvh = G.sum_fvh
+    fh = G.fh
+    μ = cosθs
+    return fh * μ + (1-sum_fvh) * 1/2 + (sum_fvh - fh) * 2/π * sin(acos(μ))
 end
 
 """
@@ -567,6 +620,38 @@ function compute_fractional_absorbances!(
         RTP.Ω,
         plant_area_weighted(RTP.α_NIR_leaf, RTP.α_NIR_stem, LAI, SAI),
         LAI + SAI,
+        α_soil_NIR,
+    )
+end
+
+function compute_fractional_absorbances!(
+    p,
+    RT::EnvBeerLambertModel{FT},
+    LAI,
+    SAI, # not used
+    α_soil_PAR,
+    α_soil_NIR,
+) where {FT}
+    RTP = RT.parameters
+    cosθs = p.drivers.cosθs
+    #TODO    # Leaves and stems are treated as randomly mixed canopy elements with
+    # plant-area-weighted optical properties (Sellers et al., 1996)
+    @. p.canopy.radiative_transfer.par = canopy_sw_rt_env_beer_lambert(
+        RTP.G_Function,
+        RTP.K_diff,
+        p.drivers.frac_diff,
+        cosθs,
+        RTP.α_PAR_leaf,
+        LAI,
+        α_soil_PAR,
+    )
+    @. p.canopy.radiative_transfer.nir = canopy_sw_rt_env_beer_lambert(
+        RTP.G_Function,
+        RTP.K_diff,
+        p.drivers.frac_diff,
+        cosθs,
+        RTP.α_NIR_leaf,
+        LAI,
         α_soil_NIR,
     )
 end
@@ -684,6 +769,32 @@ function canopy_sw_rt_beer_lambert(
         abs = absorbed_downwards_pass + absorbed_upwards_pass,
         refl = upwelling_from_land,
         trans = transmitted_fraction,
+    )
+end
+
+function canopy_sw_rt_env_beer_lambert(
+    G_Function,
+    K_diff::FT,
+    f_diff::FT,
+    cosθs::FT,
+    α_leaf::FT,
+    LAI::FT,
+    α_g::FT,
+) where {FT}
+    cosθs = max(cosθs, eps(FT))
+    G = compute_G(G_Function, cosθs)
+    K_dir = min(G/cosθs, FT(100))
+    T = exp(-K_dir * LAI) * (1 - f_diff) + f_diff * exp(- K_diff * LAI)# T = 1 if no canopy
+    α_c = α_leaf * (1 - T) # zero if no canopy
+    gs_sum = T/(1-α_c*α_g) # T if no canopy
+    R = α_c + T*α_g*gs_sum # a_g if no canopy
+    S_abs = (1-α_g)*gs_sum
+    C_abs = (1-α_c-T)*(α_g*gs_sum+1) # zero if no canopy
+    # @assert (1 - α_g) * FT(F_trans) + FT(F_abs) + FT(F_refl) ≈ 1
+    return (;
+        abs = C_abs,
+        refl = R,
+        trans = (1 - C_abs - R)/(1-min(α_g, 1 - eps(FT))),
     )
 end
 
