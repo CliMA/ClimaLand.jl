@@ -2,6 +2,14 @@ ClimaLand.jl Release Notes
 ========================
 main
 ----
+- ![][badge-✨feature] Added optional `psi_match_frac` (default `0.0`) to
+  `make_set_initial_state_from_era5land` and
+  `set_soil_initial_conditions_from_temperature_and_total_water!` to blend
+  ERA5-Land `swvl` toward a bounded HTESSEL Class-2 to `vanGenuchten`
+  matric-potential-matched water content (capped by `swvl` and `|ψ_H| <= 1e6 m`)
+  and, for `PlantHydraulicsModel`, blend canopy water toward equilibrium with
+  the root-zone-weighted soil pressure head clamped to `[-400, 0] m`.
+  PR [#2013](https://github.com/CliMA/ClimaLand.jl/pull/2013)
 
 v1.17.1
 ----
