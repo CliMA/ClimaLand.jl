@@ -44,5 +44,7 @@ ClimaLand.Canopy.canopy_sw_rt_beer_lambert
 ClimaLand.Canopy.canopy_sw_rt_two_stream
 ClimaLand.Canopy.extinction_coeff
 ClimaLand.Canopy.compute_G
+ClimaLand.Canopy.compute_PAR!
+ClimaLand.Canopy.compute_NIR!
 ClimaLand.Canopy.compute_PPFD
 ```

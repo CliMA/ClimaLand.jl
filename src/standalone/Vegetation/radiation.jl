@@ -157,15 +157,17 @@ end
 """
     compute_PAR!(par,
         model::AbstractRadiationModel,
-        solar_radiation::ClimaLand.PrescribedRadiativeFluxes,
+        solar_radiation::ClimaLand.AbstractRadiativeDrivers,
         p,
         t,
     )
 
-Updates `par` with the estimated PAR (W/,m^2) given the input solar radiation
+Update `par` with the estimated PAR (W/m^2) given the input solar radiation
 for a radiative transfer model.
 
-The estimated PAR is half of the incident shortwave radiation.
+The estimated PAR is `p.drivers.SW_d_vis` when spectral shortwave coupling is
+enabled (`CoupledRadiativeFluxes` with `spectral_sw = true`), and half of the
+incident broadband shortwave radiation `p.drivers.SW_d / 2` otherwise.
 """
 function compute_PAR!(
     par,
@@ -174,13 +176,17 @@ function compute_PAR!(
     p,
     t,
 )
-    @. par = p.drivers.SW_d / 2
+    if hasproperty(p.drivers, :SW_d_vis)
+        @. par = p.drivers.SW_d_vis
+    else
+        @. par = p.drivers.SW_d / 2
+    end
 end
 
 """
     compute_NIR!(nir,
         model::AbstractRadiationModel,
-        solar_radiation::ClimaLand.PrescribedRadiativeFluxes,
+        solar_radiation::ClimaLand.AbstractRadiativeDrivers,
         p,
         t,
     )
@@ -188,7 +194,9 @@ end
 Update `nir` with the estimated NIR (W/m^2) given the input solar radiation
 for a radiative transfer model.
 
-The estimated PNIR is half of the incident shortwave radiation.
+The estimated NIR is `p.drivers.SW_d_nir` when spectral shortwave coupling is
+enabled (`CoupledRadiativeFluxes` with `spectral_sw = true`), and half of the
+incident broadband shortwave radiation `p.drivers.SW_d / 2` otherwise.
 """
 function compute_NIR!(
     nir,
@@ -197,7 +205,11 @@ function compute_NIR!(
     p,
     t,
 )
-    @. nir = p.drivers.SW_d / 2
+    if hasproperty(p.drivers, :SW_d_nir)
+        @. nir = p.drivers.SW_d_nir
+    else
+        @. nir = p.drivers.SW_d / 2
+    end
 end
 
 # Make radiation models broadcastable
