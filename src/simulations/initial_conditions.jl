@@ -1186,22 +1186,179 @@ function make_set_initial_state_from_file(
     return set_ic!
 end
 
+# ECMWF HTESSEL Class-2 (Medium) van Genuchten parameters (Balsamo et al., 2009,
+# Table 2) used to map ERA5-Land volumetric soil moisture (`swvl`) to matric
+# potential when the IC file does not provide a soil texture (`slt`) field.
+const _HTESSEL_ALPHA = 3.14        # m⁻¹
+const _HTESSEL_N = 1.180           # -
+const _HTESSEL_M = 1.0 - 1.0 / _HTESSEL_N
+const _HTESSEL_NU = 0.439          # m³ m⁻³
+const _HTESSEL_THETA_R = 0.010     # m³ m⁻³
+const _HTESSEL_S_MIN = 1.0e-4
+const _HTESSEL_S_MAX = 0.9999
+# m (|ψ_H| <= 1e6 m, tension ≈ 9.8 GPa; bounds (α|ψ|)^n)
+const _HTESSEL_PSI_MAX = 1.0e6
+
+function _validate_psi_match_frac(psi_match_frac::Real)
+    f = Float64(psi_match_frac)
+    (isfinite(f) && 0.0 <= f <= 1.0) || throw(
+        ArgumentError(
+            "psi_match_frac must be finite and in [0, 1]; got $psi_match_frac",
+        ),
+    )
+    return f
+end
+
+function _validate_psi_match_hydrology_cm(hydrology_cm)
+    cm_type =
+        hydrology_cm isa ClimaCore.Fields.Field ? eltype(hydrology_cm) :
+        typeof(hydrology_cm)
+    cm_type <: ClimaLand.Soil.vanGenuchten || throw(
+        ArgumentError(
+            "psi_match_frac > 0 requires Soil.vanGenuchten hydrology_cm; \
+             got $cm_type",
+        ),
+    )
+    return nothing
+end
+
 """
-     make_set_initial_state_from_era5land(ic_path)
+    era5land_psi_matched_soil_water(swvl, cm::Soil.vanGenuchten, θ_r, ν, f)
 
-Creates and returns a function `set_ic!(Y,p,t,model)` which updates `Y` in place with
-the initial conditions from the file `ic_path`, which is assumed to be an nc file
-using the naming convention of ERA5 Land.
-These initial conditions are analytical for some variables and read in from file for others.
+Map an ERA5-Land volumetric soil water content `swvl` [m³ m⁻³] from ECMWF
+HTESSEL Class-2 (Medium) hydraulics (Balsamo et al., 2009, Table 2) onto the
+target `vanGenuchten` retention curve `cm` with residual water content `θ_r`
+[m³ m⁻³] and porosity `ν` [m³ m⁻³] by matching matric potential `ψ`. Returns
+the blended volumetric water content [m³ m⁻³] for weight `f ∈ [0, 1]`:
 
-The input file `ic_path` is expected to contain the following variables:
-- "tsn": snow temperature
-- "swe": snow water equivalent
-- "swvl": soil total water content
-- "stl": soil temperature
+    (1 - f) * swvl + f * clamp(min(ϑ_ψM, swvl), θ_r, ν)
 
-It is assumed that in CoupledAtmosphere simulations that `p.drivers` has
-been updated already.
+where `ϑ_ψM = θ_r + S_ψM * (ν - θ_r)` [m³ m⁻³] is the volumetric water content
+on `cm` at the clamped HTESSEL matric potential `-|ψ_H|`, capped above by
+`swvl` (within `[θ_r, ν]`) so high-porosity organic soils are not wetted above
+raw ERA5-Land `swvl`.
+
+The van Genuchten inversion is evaluated in `Float64` with `|ψ_H|` capped at
+`1e6 m` because `S_H = 1e-4` gives `|ψ_H| ≈ 5.3e21 m`, which overflows `Float32`
+inside `(α |ψ_H|)^n` for coarse soils. Called by
+`set_soil_initial_conditions_from_temperature_and_total_water!`.
+"""
+function era5land_psi_matched_soil_water(
+    swvl::FT,
+    cm::ClimaLand.Soil.vanGenuchten{FT},
+    θ_r::FT,
+    ν::FT,
+    f::FT,
+) where {FT <: AbstractFloat}
+    swvl64 = Float64(swvl)
+    S_H = clamp(
+        (swvl64 - _HTESSEL_THETA_R) / (_HTESSEL_NU - _HTESSEL_THETA_R),
+        _HTESSEL_S_MIN,
+        _HTESSEL_S_MAX,
+    )
+    abs_ψ_H = min(
+        _HTESSEL_PSI_MAX,
+        (S_H^(-1.0 / _HTESSEL_M) - 1.0)^(1.0 / _HTESSEL_N) / _HTESSEL_ALPHA,
+    )
+    α64 = Float64(cm.α)
+    n64 = Float64(cm.n)
+    m64 = Float64(cm.m)
+    θ_r64 = Float64(θ_r)
+    ν64 = Float64(ν)
+    S_ψM = (1.0 + (α64 * abs_ψ_H)^n64)^(-m64)
+    ϑ_ψM = FT(θ_r64 + S_ψM * (ν64 - θ_r64))
+    θ_cap = clamp(min(ϑ_ψM, swvl), θ_r, ν)
+    return (one(FT) - f) * swvl + f * θ_cap
+end
+
+"""
+    set_canopy_water_from_root_soil_potential!(Y, land, f::Real)
+
+Blend `Y.canopy.hydraulics.ϑ_l` in place between full saturation `ν_c` and the
+plant water content in equilibrium with the root-zone-weighted soil pressure
+head clamped to `[-400, 0] m`, using blending weight `f ∈ [0, 1]`, and return
+`nothing`. The `-400 m` floor prevents hyper-arid `S → 0` stiffness (keeping
+equilibrium canopy saturation `S_c,eq >= 0.216` for the default linear
+retention slope `a = 0.00196 m⁻¹`).
+
+Requires `land.canopy.hydraulics` to be a `Canopy.PlantHydraulicsModel` and
+soil initial conditions (`Y.soil.ϑ_l`, `Y.soil.θ_i`) to be set. Converts `f` to
+`eltype(Y.soil.ϑ_l)` and throws `ArgumentError` if `f` is non-finite or outside
+`[0, 1]`.
+"""
+function set_canopy_water_from_root_soil_potential!(Y, land, f::Real)
+    FT = eltype(Y.soil.ϑ_l)
+    f_ft = FT(_validate_psi_match_frac(f))
+    one_minus_f = one(FT) - f_ft
+    ψ_min = FT(-400)
+    ψ_max = zero(FT)
+    (; hydrology_cm, θ_r, ν, S_s) = land.soil.parameters
+    ψ_soil_clamped = @. clamp(
+        ClimaLand.Soil.pressure_head(
+            hydrology_cm,
+            θ_r,
+            Y.soil.ϑ_l,
+            ν - Y.soil.θ_i,
+            S_s,
+        ),
+        ψ_min,
+        ψ_max,
+    )
+    ψ_roots = root_weighted_soil_potential(ψ_soil_clamped, land)
+    ϑ_l = Y.canopy.hydraulics.ϑ_l
+    set_plant_water_from_potential!(ϑ_l, land.canopy.hydraulics, ψ_roots)
+    ν_c = land.canopy.hydraulics.parameters.ν
+    @. ϑ_l = one_minus_f * ν_c + f_ft * ϑ_l
+    return nothing
+end
+
+"""
+    make_set_initial_state_from_era5land(
+        ic_path;
+        regridder_type = :InterpolationsRegridder,
+        extrapolation_bc = (
+            Interpolations.Periodic(),
+            Interpolations.Flat(),
+            Interpolations.Flat(),
+        ),
+        interpolation_method = Interpolations.Linear(),
+        psi_match_frac::Real = 0.0,
+    )
+
+Create and return a function `set_ic!(Y, p, t, model)` that updates `Y` in place
+with initial conditions from the ERA5-Land NetCDF file `ic_path`. Some
+variables use analytical initial conditions and others are read from file.
+
+The input file `ic_path` must contain the following variables:
+- `"tsn"`: snow temperature
+- `"swe"`: snow water equivalent
+- `"swvl"`: soil total water content
+- `"stl"`: soil temperature
+
+# Keyword Arguments
+- `regridder_type`: `ClimaUtilities` regridder symbol used by
+  `SpaceVaryingInput` (default: `:InterpolationsRegridder`).
+- `extrapolation_bc`: tuple of `Interpolations` boundary conditions for
+  `(lon, lat, z)` regridding.
+- `interpolation_method`: `Interpolations` interpolation scheme (default:
+  `Interpolations.Linear()`).
+- `psi_match_frac::Real = 0.0`: blend weight in `[0, 1]`. When
+  `psi_match_frac ∈ (0, 1]`, ERA5-Land `swvl` is blended toward the bounded
+  HTESSEL Class-2 ([Balsamo2009](@citet), Table 2) to
+  [`ClimaLand.Soil.vanGenuchten`](@ref) matric-potential-matched water content
+  (with `|ψ_H| <= 10^6 m` clamp and capped above by `swvl` within `[θ_r, ν]` so
+  high-porosity organic soils are not wetted above raw `swvl`) before
+  freeze/thaw partitioning; for
+  [`ClimaLand.Canopy.PlantHydraulicsModel`](@ref), `Y.canopy.hydraulics.ϑ_l` is
+  also blended toward equilibrium with the root-zone-weighted soil pressure head
+  clamped to `[-400, 0] m`. When `psi_match_frac == 0.0` (default), the
+  raw-`swvl` path executes. Throws `ArgumentError` if `psi_match_frac` is
+  non-finite or outside `[0, 1]`, or when `psi_match_frac > 0` and
+  `land.soil.parameters.hydrology_cm` is not a
+  [`ClimaLand.Soil.vanGenuchten`](@ref) closure.
+
+In `CoupledAtmosphere` simulations, `p.drivers` must be updated before calling
+the returned `set_ic!`.
 """
 function make_set_initial_state_from_era5land(
     ic_path;
@@ -1212,7 +1369,9 @@ function make_set_initial_state_from_era5land(
         Interpolations.Flat(),
     ),
     interpolation_method = Interpolations.Linear(),
+    psi_match_frac::Real = 0.0,
 )
+    f64 = _validate_psi_match_frac(psi_match_frac)
     function set_ic!(Y, p, t, land)
         atmos = ClimaLand.get_drivers(land)[1]
         if atmos isa ClimaLand.PrescribedAtmosphere
@@ -1279,14 +1438,44 @@ function make_set_initial_state_from_era5land(
             regridder_type = regridder_type,
             extrapolation_bc = extrapolation_bc,
             interpolation_method = interpolation_method,
+            psi_match_frac = f64,
         )
         if !isnothing(land.soilco2)
             set_soilco2_initial_conditions!(Y, p, land)
+        end
+        if f64 > 0.0 &&
+           land.canopy.hydraulics isa ClimaLand.Canopy.PlantHydraulicsModel
+            set_canopy_water_from_root_soil_potential!(Y, land, FT(f64))
         end
     end
     return set_ic!
 end
 
+"""
+    set_soil_initial_conditions_from_temperature_and_total_water!(
+        Y,
+        subsurface_space,
+        soil_ic_path,
+        soil;
+        water_varname = "swvl",
+        temp_varname = "stl",
+        regridder_type,
+        extrapolation_bc,
+        interpolation_method,
+        psi_match_frac::Real = 0.0,
+    )
+
+Mutate `Y.soil.ϑ_l`, `Y.soil.θ_i`, and `Y.soil.ρe_int` in place from gridded
+total volumetric water content (`water_varname`) and temperature
+(`temp_varname`) in `soil_ic_path`, enforcing residual and porosity bounds and
+returning `nothing`.
+
+When `psi_match_frac > 0`, applies `era5land_psi_matched_soil_water` before
+freeze/thaw partitioning; requires `soil.parameters.hydrology_cm` to be a
+[`ClimaLand.Soil.vanGenuchten`](@ref) closure (scalar or `Field`). Throws
+`ArgumentError` if `psi_match_frac` is non-finite or outside `[0, 1]`, or if
+`psi_match_frac > 0` with a non-`Soil.vanGenuchten` `hydrology_cm`.
+"""
 function set_soil_initial_conditions_from_temperature_and_total_water!(
     Y,
     subsurface_space,
@@ -1297,7 +1486,12 @@ function set_soil_initial_conditions_from_temperature_and_total_water!(
     regridder_type = regridder_type,
     extrapolation_bc = extrapolation_bc,
     interpolation_method = interpolation_method,
+    psi_match_frac::Real = 0.0,
 )
+    f64 = _validate_psi_match_frac(psi_match_frac)
+    if f64 > 0.0
+        _validate_psi_match_hydrology_cm(soil.parameters.hydrology_cm)
+    end
     total_water_content = SpaceVaryingInput(
         soil_ic_path,
         water_varname,
@@ -1324,6 +1518,17 @@ function set_soil_initial_conditions_from_temperature_and_total_water!(
     close(raw_data)
     temperature .= clip_to_bounds.(temperature, T_bounds[1], T_bounds[2])
     (; θ_r, ν, ρc_ds, earth_param_set) = soil.parameters
+    if f64 > 0.0
+        f = FT(f64)
+        (; hydrology_cm) = soil.parameters
+        total_water_content .= era5land_psi_matched_soil_water.(
+            total_water_content,
+            hydrology_cm,
+            θ_r,
+            ν,
+            f,
+        )
+    end
     _T_freeze = LP.T_freeze(earth_param_set)
     function liquid_soil_water(twc, T, θ_r, ν)
         if T > _T_freeze
