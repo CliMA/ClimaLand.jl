@@ -10,6 +10,7 @@ using ClimaParams
 import SurfaceFluxes
 import ClimaLand.Parameters as LP
 using ClimaUtilities
+import NCDatasets
 for FT in (Float32, Float64)
     toml_dict = ClimaLand.Parameters.create_toml_dict(FT)
     @testset "Default constructors, FT = $FT" begin
@@ -476,6 +477,454 @@ for FT in (Float32, Float64)
             ψ_very_dry,
         )
         @test all(parent(ϑ_l) .== eps(FT))
+    end
+
+    @testset "ERA5-Land bounded psi-matching soil and canopy IC, FT = $FT" begin
+        # Validator rejects out-of-range and non-finite fractions.
+        for bad in (-1e-6, -1.0, 1.0001, NaN, Inf, -Inf)
+            @test_throws ArgumentError ClimaLand.Simulations.make_set_initial_state_from_era5land(
+                "unused.nc";
+                psi_match_frac = bad,
+            )
+        end
+
+        # Dry-sand overflow guard: S_H = 1e-4 stays finite in Float32/Float64,
+        # including high n where (α |ψ_H|)^n exceeds Float32 range.
+        cm_sand = Soil.vanGenuchten{FT}(; α = FT(5.5), n = FT(2.5))
+        cm_steep = Soil.vanGenuchten{FT}(; α = FT(5.5), n = FT(6.0))
+        θ_r_s, ν_s = FT(0.045), FT(0.41)
+        swvl_dry = FT(0.010 + 1e-4 * (0.439 - 0.010))
+        for (cm_c, sw_c) in (
+            (cm_sand, swvl_dry),
+            (cm_steep, swvl_dry),
+            (cm_sand, FT(0)),
+            (cm_sand, FT(0.6)),
+        )
+            θ_c = ClimaLand.Simulations.era5land_psi_matched_soil_water(
+                sw_c,
+                cm_c,
+                θ_r_s,
+                ν_s,
+                FT(1),
+            )
+            @test isfinite(θ_c) && θ_r_s <= θ_c <= ν_s
+        end
+
+        # Arid loam dries toward target matric potential; f blends linearly.
+        cm_loam = Soil.vanGenuchten{FT}(; α = FT(2.25), n = FT(1.67))
+        θ_r_l, ν_l = FT(0.075), FT(0.483)
+        swvl_l = FT(0.20)
+        θ_0 = @inferred ClimaLand.Simulations.era5land_psi_matched_soil_water(
+            swvl_l,
+            cm_loam,
+            θ_r_l,
+            ν_l,
+            FT(0),
+        )
+        θ_eps = ClimaLand.Simulations.era5land_psi_matched_soil_water(
+            swvl_l,
+            cm_loam,
+            θ_r_l,
+            ν_l,
+            FT(1e-5),
+        )
+        θ_05 = ClimaLand.Simulations.era5land_psi_matched_soil_water(
+            swvl_l,
+            cm_loam,
+            θ_r_l,
+            ν_l,
+            FT(0.5),
+        )
+        θ_1 = @inferred ClimaLand.Simulations.era5land_psi_matched_soil_water(
+            swvl_l,
+            cm_loam,
+            θ_r_l,
+            ν_l,
+            FT(1),
+        )
+        @test θ_0 === swvl_l
+        @test θ_r_l <= θ_1 < θ_05 < swvl_l
+        @test θ_05 ≈ FT(0.5) * (swvl_l + θ_1)
+        @test abs(θ_eps - θ_0) <= FT(1e-5)
+
+        # Round-trip matric-potential check on uncapped, unclamped arid loam.
+        cm_htessel = Soil.vanGenuchten{Float64}(; α = 3.14, n = 1.180)
+        S_H = (Float64(swvl_l) - 0.010) / (0.439 - 0.010)
+        ψ_H = Soil.matric_potential(cm_htessel, S_H)
+        cm_loam64 = Soil.vanGenuchten{Float64}(;
+            α = Float64(cm_loam.α),
+            n = Float64(cm_loam.n),
+        )
+        S_1 = (Float64(θ_1) - Float64(θ_r_l)) / (Float64(ν_l) - Float64(θ_r_l))
+        ψ_1 = Soil.matric_potential(cm_loam64, S_1)
+        @test isapprox(ψ_1, ψ_H; rtol = FT === Float64 ? 1e-12 : 1e-4)
+
+        # Organic-soil cap: high-porosity ν = 0.70 never wets above raw swvl.
+        cm_org = Soil.vanGenuchten{FT}(; α = FT(1.5), n = FT(1.18))
+        swvl_org = FT(0.28)
+        θ_org = ClimaLand.Simulations.era5land_psi_matched_soil_water(
+            swvl_org,
+            cm_org,
+            FT(0.05),
+            FT(0.70),
+            FT(1),
+        )
+        @test θ_org == swvl_org
+
+        # Root-zone clamped canopy water stays in S_c,eq ∈ [0.20, 1.0].
+        domain = ClimaLand.Domains.Column(;
+            zlim = (FT(-2), FT(0)),
+            nelements = 10,
+            longlat = (FT(65.0), FT(42.0)),
+        )
+        forcing = ClimaLand.prescribed_analytic_forcing(FT; toml_dict)
+        forcing_nt = (; atmos = forcing[1], radiation = forcing[2])
+        LAI = TimeVaryingInput((t) -> FT(1.0))
+        surface_domain = ClimaLand.Domains.obtain_surface_domain(domain)
+        soil = Soil.EnergyHydrology{FT}(
+            domain,
+            forcing_nt,
+            toml_dict;
+            prognostic_land_components = (:canopy, :soil, :soilco2),
+            additional_sources = (ClimaLand.RootExtraction{FT}(),),
+        )
+        hydraulics = Canopy.PlantHydraulicsModel{FT}(surface_domain, toml_dict)
+        canopy = Canopy.CanopyModel{FT}(
+            surface_domain,
+            (;
+                atmos = forcing[1],
+                radiation = forcing[2],
+                ground = ClimaLand.PrognosticGroundConditions{FT}(),
+            ),
+            LAI,
+            toml_dict;
+            prognostic_land_components = (:canopy, :soil, :soilco2),
+            soil_moisture_stress = Canopy.PiecewiseMoistureStressModel{FT}(
+                domain,
+                toml_dict;
+                soil_params = (;
+                    ν = soil.parameters.ν,
+                    θ_r = soil.parameters.θ_r,
+                    hydrology_cm = soil.parameters.hydrology_cm,
+                ),
+            ),
+            hydraulics,
+        )
+        model = SoilCanopyModel{FT}(
+            forcing_nt,
+            LAI,
+            toml_dict,
+            domain;
+            soil,
+            canopy,
+        )
+        Y, _, _ = initialize(model)
+        ν_c = model.canopy.hydraulics.parameters.ν
+        # Dry soil at θ_r (|ψ| >> 1000 m) clamps at -400 m,
+        # S_c,eq ∈ [0.20, 1.0].
+        @. Y.soil.ϑ_l = model.soil.parameters.θ_r
+        Y.soil.θ_i .= zero(FT)
+        ClimaLand.Simulations.set_canopy_water_from_root_soil_potential!(
+            Y,
+            model,
+            FT(1),
+        )
+        ϑ_dry = copy(Array(parent(Y.canopy.hydraulics.ϑ_l)))
+        sc_dry = ϑ_dry ./ ν_c
+        @test all(x -> isfinite(x) && FT(0.20) <= x <= FT(1.0), sc_dry)
+        # f = 0.5 (Float64, testing FT derived from Y) blends linearly.
+        ClimaLand.Simulations.set_canopy_water_from_root_soil_potential!(
+            Y,
+            model,
+            0.5,
+        )
+        @test all(
+            Array(parent(Y.canopy.hydraulics.ϑ_l)) .≈ FT(0.5) .* (ν_c .+ ϑ_dry),
+        )
+        # Invalid f values throw ArgumentError directly.
+        for bad in (-0.1, 1.1, NaN, Inf)
+            @test_throws ArgumentError ClimaLand.Simulations.set_canopy_water_from_root_soil_potential!(
+                Y,
+                model,
+                bad,
+            )
+        end
+        # Non-vanGenuchten hydrology_cm (scalar and Field) throws ArgumentError.
+        bc_scalar = Soil.BrooksCorey{FT}(; c = FT(0.2), ψb = FT(-0.3))
+        bc_field = map(_ -> bc_scalar, Y.soil.ϑ_l)
+        for bad_cm in (bc_scalar, bc_field)
+            @test_throws ArgumentError ClimaLand.Simulations.set_soil_initial_conditions_from_temperature_and_total_water!(
+                Y,
+                domain.space.subsurface,
+                "unused.nc",
+                (; parameters = (; hydrology_cm = bad_cm));
+                psi_match_frac = 0.5,
+            )
+        end
+        # f = 1e-5 continuity to full saturation ν_c.
+        ClimaLand.Simulations.set_canopy_water_from_root_soil_potential!(
+            Y,
+            model,
+            FT(1e-5),
+        )
+        @test maximum(abs.(Array(parent(Y.canopy.hydraulics.ϑ_l)) .- ν_c)) <=
+              FT(2e-5)
+        # Saturated soil -> S_c,eq == 1.0.
+        @. Y.soil.ϑ_l = model.soil.parameters.ν
+        ClimaLand.Simulations.set_canopy_water_from_root_soil_potential!(
+            Y,
+            model,
+            FT(1),
+        )
+        @test all(Array(parent(Y.canopy.hydraulics.ϑ_l)) .≈ ν_c)
+
+        # End-to-end make_set_initial_state_from_era5land: 0-ULP default parity,
+        # active f ∈ (0, 0.5, 1.0), and PlantHydraulicsModel guard.
+        mktempdir() do tmpdir
+            ic_path = joinpath(tmpdir, "era5land_ic.nc")
+            swvl_val = FT(0.20)
+            NCDatasets.NCDataset(ic_path, "c") do ds
+                NCDatasets.defDim(ds, "lon", 3)
+                NCDatasets.defDim(ds, "lat", 3)
+                NCDatasets.defDim(ds, "z", 3)
+                NCDatasets.defVar(ds, "lon", Float64, ("lon",))[:] =
+                    [-180.0, 0.0, 180.0]
+                NCDatasets.defVar(ds, "lat", Float64, ("lat",))[:] =
+                    [-90.0, 0.0, 90.0]
+                NCDatasets.defVar(ds, "z", Float64, ("z",))[:] =
+                    [-3.0, -1.0, 0.0]
+                NCDatasets.defVar(ds, "tsn", Float64, ("lon", "lat"))[:] =
+                    fill(285.0, 3, 3)
+                NCDatasets.defVar(ds, "swe", Float64, ("lon", "lat"))[:] =
+                    zeros(3, 3)
+                NCDatasets.defVar(ds, "swvl", Float64, ("lon", "lat", "z"))[:] =
+                    fill(Float64(swvl_val), 3, 3, 3)
+                NCDatasets.defVar(ds, "stl", Float64, ("lon", "lat", "z"))[:] =
+                    fill(290.0, 3, 3, 3)
+            end
+
+            Δt = FT(450)
+            comps = (:canopy, :snow, :soil)
+            land_ss = ClimaLand.LandModel{FT}(
+                forcing_nt,
+                LAI,
+                toml_dict,
+                domain,
+                Δt;
+                prognostic_land_components = comps,
+            )
+            @test !(land_ss.canopy.hydraulics isa Canopy.PlantHydraulicsModel)
+            soil_ph = Soil.EnergyHydrology{FT}(
+                domain,
+                forcing_nt,
+                toml_dict;
+                prognostic_land_components = comps,
+                additional_sources = (ClimaLand.RootExtraction{FT}(),),
+            )
+            canopy_ph = Canopy.CanopyModel{FT}(
+                surface_domain,
+                (;
+                    atmos = forcing[1],
+                    radiation = forcing[2],
+                    ground = ClimaLand.PrognosticGroundConditions{FT}(),
+                ),
+                LAI,
+                toml_dict;
+                prognostic_land_components = comps,
+                soil_moisture_stress = Canopy.PiecewiseMoistureStressModel{FT}(
+                    domain,
+                    toml_dict;
+                    soil_params = (;
+                        ν = soil_ph.parameters.ν,
+                        θ_r = soil_ph.parameters.θ_r,
+                        hydrology_cm = soil_ph.parameters.hydrology_cm,
+                    ),
+                ),
+                hydraulics = Canopy.PlantHydraulicsModel{FT}(
+                    surface_domain,
+                    toml_dict,
+                ),
+            )
+            land_ph = ClimaLand.LandModel{FT}(
+                forcing_nt,
+                LAI,
+                toml_dict,
+                domain,
+                Δt;
+                prognostic_land_components = comps,
+                soil = soil_ph,
+                canopy = canopy_ph,
+            )
+            t0 = FT(0)
+            Y_def, p_def, _ = initialize(land_ph)
+            Y_0, p_0, _ = initialize(land_ph)
+            Y_05, p_05, _ = initialize(land_ph)
+            Y_1, p_1, _ = initialize(land_ph)
+            ClimaLand.Simulations.make_set_initial_state_from_era5land(ic_path)(
+                Y_def,
+                p_def,
+                t0,
+                land_ph,
+            )
+            ClimaLand.Simulations.make_set_initial_state_from_era5land(
+                ic_path;
+                psi_match_frac = 0.0,
+            )(
+                Y_0,
+                p_0,
+                t0,
+                land_ph,
+            )
+            ClimaLand.Simulations.make_set_initial_state_from_era5land(
+                ic_path;
+                psi_match_frac = 0.5,
+            )(
+                Y_05,
+                p_05,
+                t0,
+                land_ph,
+            )
+            ClimaLand.Simulations.make_set_initial_state_from_era5land(
+                ic_path;
+                psi_match_frac = 1.0,
+            )(
+                Y_1,
+                p_1,
+                t0,
+                land_ph,
+            )
+
+            # Default call and psi_match_frac = 0.0 are 0-ULP identical.
+            @test Array(parent(Y_0.soil.ϑ_l)) == Array(parent(Y_def.soil.ϑ_l))
+            @test Array(parent(Y_0.soil.θ_i)) == Array(parent(Y_def.soil.θ_i))
+            @test Array(parent(Y_0.soil.ρe_int)) ==
+                  Array(parent(Y_def.soil.ρe_int))
+            @test Array(parent(Y_0.canopy.hydraulics.ϑ_l)) ==
+                  Array(parent(Y_def.canopy.hydraulics.ϑ_l))
+            @test all(Array(parent(Y_0.soil.ϑ_l)) .≈ swvl_val)
+            @test all(
+                Array(parent(Y_0.canopy.hydraulics.ϑ_l)) .==
+                land_ph.canopy.hydraulics.parameters.ν,
+            )
+
+            # Active f = 0.5 and 1.0 match the expected soil/canopy blends.
+            (; hydrology_cm, θ_r, ν) = land_ph.soil.parameters
+            for (Yf, fv) in ((Y_05, FT(0.5)), (Y_1, FT(1.0)))
+                exp_θ = ClimaLand.Simulations.era5land_psi_matched_soil_water.(
+                    Y_0.soil.ϑ_l,
+                    hydrology_cm,
+                    θ_r,
+                    ν,
+                    fv,
+                )
+                @test all(Array(parent(Yf.soil.ϑ_l)) .≈ Array(parent(exp_θ)))
+            end
+            c0 = Array(parent(Y_0.canopy.hydraulics.ϑ_l))
+            c05 = Array(parent(Y_05.canopy.hydraulics.ϑ_l))
+            c1 = Array(parent(Y_1.canopy.hydraulics.ϑ_l))
+            @test all(c1 .< c05 .< c0)
+
+            # Non-PlantHydraulicsModel leaves canopy ϑ_l at 0 while updating
+            # soil water identically.
+            Y_ss, p_ss, _ = initialize(land_ss)
+            ClimaLand.Simulations.make_set_initial_state_from_era5land(
+                ic_path;
+                psi_match_frac = 1.0,
+            )(
+                Y_ss,
+                p_ss,
+                t0,
+                land_ss,
+            )
+            @test all(iszero, Array(parent(Y_ss.canopy.hydraulics.ϑ_l)))
+            @test Array(parent(Y_ss.soil.ϑ_l)) == Array(parent(Y_1.soil.ϑ_l))
+
+            # Sub-freezing top layer (stl < T_freeze) + vertically varying swvl:
+            # psi-matching applies to total water before freeze/thaw split.
+            ic_frozen = joinpath(tmpdir, "era5land_ic_frozen.nc")
+            swvl_prof = [0.30, 0.25, 0.20]
+            stl_prof = [285.0, 275.0, 265.0]
+            NCDatasets.NCDataset(ic_frozen, "c") do ds
+                NCDatasets.defDim(ds, "lon", 3)
+                NCDatasets.defDim(ds, "lat", 3)
+                NCDatasets.defDim(ds, "z", 3)
+                NCDatasets.defVar(ds, "lon", Float64, ("lon",))[:] =
+                    [-180.0, 0.0, 180.0]
+                NCDatasets.defVar(ds, "lat", Float64, ("lat",))[:] =
+                    [-90.0, 0.0, 90.0]
+                NCDatasets.defVar(ds, "z", Float64, ("z",))[:] =
+                    [-2.5, -1.0, 0.0]
+                NCDatasets.defVar(ds, "tsn", Float64, ("lon", "lat"))[:] =
+                    fill(265.0, 3, 3)
+                NCDatasets.defVar(ds, "swe", Float64, ("lon", "lat"))[:] =
+                    zeros(3, 3)
+                swvl_arr = reshape(repeat(swvl_prof; inner = 9), 3, 3, 3)
+                stl_arr = reshape(repeat(stl_prof; inner = 9), 3, 3, 3)
+                NCDatasets.defVar(ds, "swvl", Float64, ("lon", "lat", "z"))[:] =
+                    swvl_arr
+                NCDatasets.defVar(ds, "stl", Float64, ("lon", "lat", "z"))[:] =
+                    stl_arr
+            end
+            Y_fr0, p_fr0, _ = initialize(land_ph)
+            Y_fr1, p_fr1, _ = initialize(land_ph)
+            ClimaLand.Simulations.make_set_initial_state_from_era5land(
+                ic_frozen;
+                psi_match_frac = 0.0,
+            )(
+                Y_fr0,
+                p_fr0,
+                t0,
+                land_ph,
+            )
+            ClimaLand.Simulations.make_set_initial_state_from_era5land(
+                ic_frozen;
+                psi_match_frac = 1.0,
+            )(
+                Y_fr1,
+                p_fr1,
+                t0,
+                land_ph,
+            )
+            # Frozen layers set θ_i = twc - θ_r, and then
+            # enforce_residual_constraint floors ϑ_l to 1.05 * θ_r.
+            twc_raw = ifelse.(
+                Y_fr0.soil.θ_i .> zero(FT),
+                Y_fr0.soil.θ_i .+ θ_r,
+                Y_fr0.soil.ϑ_l,
+            )
+            twc_exp = Array(
+                parent(
+                    ClimaLand.Simulations.era5land_psi_matched_soil_water.(
+                        twc_raw,
+                        hydrology_cm,
+                        θ_r,
+                        ν,
+                        FT(1),
+                    ),
+                ),
+            )
+            ϑl_fr1 = Array(parent(Y_fr1.soil.ϑ_l))
+            θi_fr1 = Array(parent(Y_fr1.soil.θ_i))
+            θi_fr0 = Array(parent(Y_fr0.soil.θ_i))
+            θr_arr =
+                θ_r isa ClimaCore.Fields.Field ? Array(parent(θ_r)) :
+                fill(θ_r, size(ϑl_fr1))
+            frozen = θi_fr0 .> zero(FT)
+            rtol = FT === Float64 ? 1e-12 : 1e-5
+            @test any(frozen) && any(.!frozen)
+            @test all(isapprox.(ϑl_fr1[.!frozen], twc_exp[.!frozen]; rtol))
+            @test all(θi_fr1[.!frozen] .== zero(FT))
+            @test all(ϑl_fr1[frozen] .== θr_arr[frozen] .* FT(1.05))
+            @test all(
+                isapprox.(
+                    θi_fr1[frozen],
+                    max.(twc_exp[frozen] .- θr_arr[frozen], zero(FT));
+                    rtol,
+                ),
+            )
+            @test zero(FT) < θi_fr1[end] < θi_fr0[end]
+            @test twc_exp[1] > twc_exp[end]
+        end
     end
 end
 
