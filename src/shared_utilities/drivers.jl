@@ -227,9 +227,12 @@ struct CoupledRadiativeFluxes{FT, F <: Union{Function, Nothing}, T} <:
     cosθs::F
     "Start date - the datetime corresponding to t=0 for the simulation"
     start_date::T
+    "Whether the coupler supplies `SW_d_vis` and `SW_d_nir` downwelling fluxes"
+    spectral_sw::Bool
     function CoupledRadiativeFluxes{FT, F, T}(
         cosθs::F,
         start_date::T,
+        spectral_sw::Bool = false,
     ) where {FT, F, T}
         (
             (isnothing(cosθs) && isnothing(start_date)) ||
@@ -237,17 +240,23 @@ struct CoupledRadiativeFluxes{FT, F <: Union{Function, Nothing}, T} <:
         ) || error(
             "CoupledRadiativeFluxes: `cosθs` and start_date` must both be `nothing` or both not `nothing`.",
         )
-        new{FT, F, T}(cosθs, start_date)
+        new{FT, F, T}(cosθs, start_date, spectral_sw)
     end
 end
 
-# This constructor is here to maintain backwards compatability with ClimaCoupler
-# If this constructor is used, the coupler should calulate and update the zenith angle
-CoupledRadiativeFluxes{FT}() where {FT} =
-    CoupledRadiativeFluxes{FT, Nothing, Nothing}(nothing, nothing)
+"""
+    CoupledRadiativeFluxes{FT}(; spectral_sw::Bool = false)
 
-CoupledRadiativeFluxes(::Type{FT}, args...) where {FT} =
-    CoupledRadiativeFluxes{FT}(args...)
+Create a `CoupledRadiativeFluxes` object with `cosθs = nothing` and
+`start_date = nothing` when the coupler computes and updates the solar zenith
+angle. When `spectral_sw = true`, `initialize_drivers` also allocates
+`SW_d_vis` and `SW_d_nir` for conserving two-band shortwave coupling.
+"""
+CoupledRadiativeFluxes{FT}(; spectral_sw::Bool = false) where {FT} =
+    CoupledRadiativeFluxes{FT, Nothing, Nothing}(nothing, nothing, spectral_sw)
+
+CoupledRadiativeFluxes(::Type{FT}, args...; kwargs...) where {FT} =
+    CoupledRadiativeFluxes{FT}(args...; kwargs...)
 
 """
     CoupledRadiativeFluxes{FT}(
@@ -255,16 +264,20 @@ CoupledRadiativeFluxes(::Type{FT}, args...) where {FT} =
         latitude,
         longitude,
         toml_dict::CP.ParamDict,
+        spectral_sw::Bool = false,
     )
 
 Creates a `CoupledRadiativeFluxes` object with a default zenith angle function that uses Insolation.jl
-to compute the zenith angle at a given time and location.
+to compute the zenith angle at a given time and location. When
+`spectral_sw = true`, `initialize_drivers` also allocates `SW_d_vis` and
+`SW_d_nir` for conserving two-band shortwave coupling.
 """
 function CoupledRadiativeFluxes{FT}(
     start_date::DT;
     latitude::LT,
     longitude::LT,
     toml_dict::CP.ParamDict,
+    spectral_sw::Bool = false,
 ) where {FT, DT, LT}
     insol_params = LP.LandParameters(toml_dict).insol_params
     cos_zenith_angle =
@@ -278,6 +291,7 @@ function CoupledRadiativeFluxes{FT}(
     return CoupledRadiativeFluxes{FT, typeof(cos_zenith_angle), DT}(
         cos_zenith_angle,
         start_date,
+        spectral_sw,
     )
 end
 
@@ -1385,6 +1399,26 @@ the functions in this file.
 function surface_albedo(model::AbstractModel, Y, p) end
 
 """
+    surface_albedo_par(model::AbstractModel, Y, p)
+
+Return the dimensionless PAR-band surface albedo `[-]` for `model`. `LandModel`
+and `SoilCanopyModel` return `p.canopy.radiative_transfer.par.refl` (including
+soil, snow, and lake ground fractions on `LandModel`); other `AbstractModel`s
+default to broadband `surface_albedo`.
+"""
+surface_albedo_par(model::AbstractModel, Y, p) = surface_albedo(model, Y, p)
+
+"""
+    surface_albedo_nir(model::AbstractModel, Y, p)
+
+Return the dimensionless NIR-band surface albedo `[-]` for `model`. `LandModel`
+and `SoilCanopyModel` return `p.canopy.radiative_transfer.nir.refl` (including
+soil, snow, and lake ground fractions on `LandModel`); other `AbstractModel`s
+default to broadband `surface_albedo`.
+"""
+surface_albedo_nir(model::AbstractModel, Y, p) = surface_albedo(model, Y, p)
+
+"""
     surface_emissivity(model::AbstractModel, Y, p)
 
 A helper function which returns the surface emissivity
@@ -1607,8 +1641,8 @@ Creates and returns a NamedTuple for the radiative fluxes driver,
 with variables `SW_d`, `LW_d`, cosine of the zenith angle `cosθs`, and the
 diffuse fraction of shortwave radiation `frac_diff`.
 
-We require the same variables for both prescribed and coupled radiative drivers,
-so we can use the same function for both of them.
+`CoupledRadiativeFluxes` specializes this method to also allocate `SW_d_vis` and
+`SW_d_nir` when `spectral_sw = true`.
 """
 function initialize_drivers(r::AbstractRadiativeDrivers{FT}, coords) where {FT}
     keys = (:SW_d, :LW_d, :cosθs, :frac_diff)
@@ -1618,6 +1652,26 @@ function initialize_drivers(r::AbstractRadiativeDrivers{FT}, coords) where {FT}
     # intialize_vars packages the variables as a named tuple,
     # as part of a named tuple with `model_name` as the key.
     # Here we just want the variable named tuple itself
+    vars =
+        ClimaLand.initialize_vars(keys, types, domain_names, coords, model_name)
+    return vars.drivers
+end
+
+"""
+    initialize_drivers(r::CoupledRadiativeFluxes{FT}, coords) where {FT}
+
+Create and return a `NamedTuple` for the `CoupledRadiativeFluxes` driver with
+`SW_d`, `LW_d`, `cosθs`, and `frac_diff`, plus `SW_d_vis` and `SW_d_nir` when
+`r.spectral_sw` is `true`.
+"""
+function initialize_drivers(r::CoupledRadiativeFluxes{FT}, coords) where {FT}
+    keys =
+        r.spectral_sw ?
+        (:SW_d, :LW_d, :cosθs, :frac_diff, :SW_d_vis, :SW_d_nir) :
+        (:SW_d, :LW_d, :cosθs, :frac_diff)
+    types = ([FT for _ in keys]...,)
+    domain_names = ([:surface for _ in keys]...,)
+    model_name = :drivers
     vars =
         ClimaLand.initialize_vars(keys, types, domain_names, coords, model_name)
     return vars.drivers
