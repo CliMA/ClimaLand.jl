@@ -877,8 +877,8 @@ NVTX.@annotate function lsm_radiant_energy_fluxes!(
     α_soil_NIR = p.soil.NIR_albedo
     ϵ_soil = ClimaLand.surface_emissivity(land.soil, Y, p)
 
-    α_snow_NIR = p.snow.α_snow
-    α_snow_PAR = p.snow.α_snow
+    α_snow = p.snow.α_snow
+    δ_sp = Snow.spectral_albedo_contrast(snow.parameters.α_snow)
     ϵ_snow = land.snow.parameters.ϵ_snow
 
     # in W/m^2
@@ -913,8 +913,8 @@ NVTX.@annotate function lsm_radiant_energy_fluxes!(
     )
 
     @. R_net_snow .= -(
-        f_trans_nir * nir_d * (1 - α_snow_NIR) +
-        f_trans_par * par_d * (1 - α_snow_PAR)
+        f_trans_nir * nir_d * (1 - Snow.snow_albedo_nir(α_snow, δ_sp)) +
+        f_trans_par * par_d * (1 - Snow.snow_albedo_par(α_snow, δ_sp))
     ) #at this point, R_net_snow equals the SW_net for evaluating the snow surface temperature
 
     ϵ_canopy = p.canopy.radiative_transfer.ϵ # this takes into account LAI/SAI
@@ -1536,7 +1536,10 @@ function update_ground_albedo_PAR!(p, Y, soil, snow, lake::Nothing)
     snow_frac = p.snow.snow_cover_fraction
     α_soil = p.soil.PAR_albedo
     α_snow = p.snow.α_snow
-    @. p.α_ground.PAR = p.bare_soil_fraction * α_soil + snow_frac * α_snow
+    δ_sp = Snow.spectral_albedo_contrast(snow.parameters.α_snow)
+    @. p.α_ground.PAR =
+        p.bare_soil_fraction * α_soil +
+        snow_frac * Snow.snow_albedo_par(α_snow, δ_sp)
 end
 
 """
@@ -1548,7 +1551,10 @@ function update_ground_albedo_NIR!(p, Y, soil, snow, lake::Nothing)
     snow_frac = p.snow.snow_cover_fraction
     α_soil = p.soil.NIR_albedo
     α_snow = p.snow.α_snow
-    @. p.α_ground.NIR = p.bare_soil_fraction * α_soil + snow_frac * α_snow
+    δ_sp = Snow.spectral_albedo_contrast(snow.parameters.α_snow)
+    @. p.α_ground.NIR =
+        p.bare_soil_fraction * α_soil +
+        snow_frac * Snow.snow_albedo_nir(α_snow, δ_sp)
 end
 
 """

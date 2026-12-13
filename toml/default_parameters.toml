@@ -435,6 +435,30 @@ type = "float"
 description = "Value of relative snow density ρ_snow/ρ_liq at which snow density begins to decrease albedo, ∈ [0,1]"
 tag = "ZenithAngleAlbedoModel"
 
+["snow_spectral_albedo_contrast"]
+value = 0.0
+type = "float"
+description = "Mean-preserving VIS/NIR snow albedo spectral contrast δ_sp ∈ [0, 1]; 0 disables spectral split"
+tag = "ZenithAngleAlbedoModel"
+
+["alpha_0_warm"]
+value = -1.0
+type = "float"
+description = "Warm-snow minimum albedo α_0,warm ∈ [0, 1] reached at snow_albedo_temp_warm; < 0 disables bulk snow temperature dependence"
+tag = "ZenithAngleAlbedoModel"
+
+["snow_albedo_temp_cold"]
+value = 272.0
+type = "float"
+description = "Cold bulk snow temperature threshold T_cold [K] below which α_0,eff = alpha_0"
+tag = "ZenithAngleAlbedoModel"
+
+["snow_albedo_temp_warm"]
+value = 273.15
+type = "float"
+description = "Warm bulk snow temperature threshold T_warm [K] (> snow_albedo_temp_cold) above which α_0,eff = alpha_0_warm"
+tag = "ZenithAngleAlbedoModel"
+
 ["delta_S"]
 value = 0.1
 type = "float"

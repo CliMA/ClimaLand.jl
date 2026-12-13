@@ -137,10 +137,13 @@ function update_ground_albedo_PAR!(p, Y, soil, snow, lake::SlabLakeModel)
     snow_frac = p.snow.snow_cover_fraction
     α_soil = p.soil.PAR_albedo
     α_snow = p.snow.α_snow
+    δ_sp = Snow.spectral_albedo_contrast(snow.parameters.α_snow)
     f_lake = p.lake_fraction
     α_lake = p.lake.albedo
     @. p.α_ground.PAR =
-        p.bare_soil_fraction * α_soil + snow_frac * α_snow + f_lake * α_lake
+        p.bare_soil_fraction * α_soil +
+        snow_frac * Snow.snow_albedo_par(α_snow, δ_sp) +
+        f_lake * α_lake
 end
 
 """
@@ -152,10 +155,13 @@ function update_ground_albedo_NIR!(p, Y, soil, snow, lake::SlabLakeModel)
     snow_frac = p.snow.snow_cover_fraction
     α_soil = p.soil.NIR_albedo
     α_snow = p.snow.α_snow
+    δ_sp = Snow.spectral_albedo_contrast(snow.parameters.α_snow)
     f_lake = p.lake_fraction
     α_lake = p.lake.albedo
     @. p.α_ground.NIR =
-        p.bare_soil_fraction * α_soil + snow_frac * α_snow + f_lake * α_lake
+        p.bare_soil_fraction * α_soil +
+        snow_frac * Snow.snow_albedo_nir(α_snow, δ_sp) +
+        f_lake * α_lake
 end
 
 """

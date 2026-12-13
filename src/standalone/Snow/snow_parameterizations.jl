@@ -9,7 +9,12 @@ export specific_heat_capacity,
     energy_from_T_and_swe,
     update_snow_cover_fraction!,
     phase_change_flux,
-    update_snow_albedo!
+    update_snow_albedo!,
+    spectral_albedo_contrast,
+    snow_spectral_delta_eff,
+    snow_albedo_par,
+    snow_albedo_nir,
+    snow_alpha_0_eff
 
 """
     update_snow_albedo!(α, m::ConstantAlbedoModel, Y, p, t, earth_param_set)
@@ -29,10 +34,84 @@ function update_snow_albedo!(
 end
 
 """
+    spectral_albedo_contrast(m::AbstractAlbedoModel)
+
+Return the mean-preserving VIS/NIR snow albedo spectral contrast `δ_sp ∈ [0, 1]`
+of albedo model `m` (`0` for models without spectral contrast, `m.δ_sp` for
+`ZenithAngleAlbedoModel`).
+"""
+@inline spectral_albedo_contrast(::AbstractAlbedoModel{FT}) where {FT} =
+    zero(FT)
+@inline spectral_albedo_contrast(m::ZenithAngleAlbedoModel) = m.δ_sp
+
+"""
+    snow_spectral_delta_eff(α_snow, δ_sp)
+
+Effective mean-preserving spectral split half-amplitude `δ_eff ∈ [0, δ_sp]`
+clamped so `α_snow * (1 + δ_eff) ≤ 1` and `α_snow * (1 - δ_eff) ≥ 0`:
+
+    δ_eff = δ_sp > 0 ? min(δ_sp, max(0, 1 / max(α_snow, eps(FT)) - 1)) : 0.
+"""
+@inline function snow_spectral_delta_eff(α_snow::FT, δ_sp::FT) where {FT}
+    z = zero(FT)
+    o = one(FT)
+    return ifelse(δ_sp > z, min(δ_sp, max(z, o / max(α_snow, eps(FT)) - o)), z)
+end
+
+"""
+    snow_albedo_par(α_snow, δ_sp)
+
+Mean-preserving snow PAR (VIS) albedo `α_snow * (1 + δ_eff) ∈ [α_snow, 1]`;
+returns `α_snow` at `0-ULP` when `δ_sp == 0`.
+"""
+@inline function snow_albedo_par(α_snow::FT, δ_sp::FT) where {FT}
+    z = zero(FT)
+    δ_eff = snow_spectral_delta_eff(α_snow, δ_sp)
+    return ifelse(δ_sp > z, α_snow * (one(FT) + δ_eff), α_snow)
+end
+
+"""
+    snow_albedo_nir(α_snow, δ_sp)
+
+Mean-preserving snow NIR albedo `α_snow * (1 - δ_eff) ∈ [0, α_snow]`;
+returns `α_snow` at `0-ULP` when `δ_sp == 0`.
+"""
+@inline function snow_albedo_nir(α_snow::FT, δ_sp::FT) where {FT}
+    z = zero(FT)
+    δ_eff = snow_spectral_delta_eff(α_snow, δ_sp)
+    return ifelse(δ_sp > z, α_snow * (one(FT) - δ_eff), α_snow)
+end
+
+"""
+    snow_alpha_0_eff(T_snow, α_0, α_0_warm, T_cold, T_warm)
+
+`C¹` Hermite smoothstep interpolation of the minimum snow albedo `α_0,eff`
+between cold dry snow (`α_0` for `T_snow ≤ T_cold`) and near-melting ripening
+snow (`α_0_warm` for `T_snow ≥ T_warm`):
+
+    s = clamp((T_snow - T_cold) / (T_warm - T_cold), 0, 1),
+    g_T = s² (3 - 2s),
+    α_0,eff = α_0 + (α_0_warm - α_0) * g_T.
+"""
+@inline function snow_alpha_0_eff(
+    T_snow::FT,
+    α_0::FT,
+    α_0_warm::FT,
+    T_cold::FT,
+    T_warm::FT,
+)::FT where {FT}
+    s = clamp((T_snow - T_cold) / (T_warm - T_cold), zero(FT), one(FT))
+    g_T = s * s * (FT(3) - FT(2) * s)
+    return α_0 + (α_0_warm - α_0) * g_T
+end
+
+"""
     update_snow_albedo!(α, m::ZenithAngleAlbedoModel, Y, p, t, earth_param_set)
 
 Updates the snow albedo `α` in place with the current albedo,
-according to the ZenithAngleAlbedoModel.
+according to the ZenithAngleAlbedoModel. When `m.α_0_warm < 0` (default),
+the temperature ramp is bypassed at `0-ULP`; otherwise `α_0` transitions
+`C¹`-smoothly to `m.α_0_warm` across `p.snow.T ∈ [m.T_cold, m.T_warm]`.
 """
 function update_snow_albedo!(
     α,
@@ -44,9 +123,22 @@ function update_snow_albedo!(
 )
     FT = eltype(earth_param_set)
     _ρ_liq = LP.ρ_cloud_liq(earth_param_set)
-    @. α =
-        min(1 - m.β * (p.snow.ρ_snow / _ρ_liq - m.x0), 1) *
-        (m.α_0 + m.Δα * exp(-m.k * max(p.drivers.cosθs, eps(FT))))
+    if m.α_0_warm < zero(FT)
+        @. α =
+            min(1 - m.β * (p.snow.ρ_snow / _ρ_liq - m.x0), 1) *
+            (m.α_0 + m.Δα * exp(-m.k * max(p.drivers.cosθs, eps(FT))))
+    else
+        @. α =
+            min(one(FT) - m.β * (p.snow.ρ_snow / _ρ_liq - m.x0), one(FT)) * (
+                snow_alpha_0_eff(
+                    p.snow.T,
+                    m.α_0,
+                    m.α_0_warm,
+                    m.T_cold,
+                    m.T_warm,
+                ) + m.Δα * exp(-m.k * max(p.drivers.cosθs, eps(FT)))
+            )
+    end
     @. α = max(min(α, 1), 0)
 end
 

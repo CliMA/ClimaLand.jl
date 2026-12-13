@@ -135,6 +135,14 @@ struct ZenithAngleAlbedoModel{FT} <: AbstractAlbedoModel{FT}
     β::FT
     "Value of relative snow density ρ_snow/ρ_liq at which snow density begins to decrease albedo, ∈ [0,1]"
     x0::FT
+    "Mean-preserving VIS/NIR snow albedo spectral contrast δ_sp ∈ [0, 1]; 0 disables spectral split"
+    δ_sp::FT
+    "Warm-snow minimum albedo α_0,warm ∈ [0, 1] reached at T_warm; < 0 disables T_snow dependence"
+    α_0_warm::FT
+    "Cold bulk snow temperature threshold T_cold [K] below which α_0,eff = α_0"
+    T_cold::FT
+    "Warm bulk snow temperature threshold T_warm [K] (> T_cold) above which α_0,eff = α_0,warm"
+    T_warm::FT
 end
 
 function ZenithAngleAlbedoModel(
@@ -143,11 +151,46 @@ function ZenithAngleAlbedoModel(
     k::FT;
     β = FT(0),
     x0 = FT(0.2),
+    δ_sp = FT(0),
+    α_0_warm = FT(-1),
+    T_cold = FT(272.0),
+    T_warm = FT(273.15),
 ) where {FT}
     @assert 0 ≤ x0 ≤ 1
     @assert 0 ≤ β ≤ 1
-    ZenithAngleAlbedoModel(α_0, Δα, k, β, x0)
+    (isfinite(δ_sp) && zero(FT) ≤ δ_sp ≤ one(FT)) || throw(
+        ArgumentError(
+            "snow_spectral_albedo_contrast (δ_sp) must be finite and in [0, 1]; got $δ_sp",
+        ),
+    )
+    (
+        isfinite(α_0_warm) &&
+        (α_0_warm < zero(FT) || zero(FT) ≤ α_0_warm ≤ one(FT))
+    ) || throw(
+        ArgumentError(
+            "alpha_0_warm must be finite and either < 0 (disabled) or in [0, 1]; got $α_0_warm",
+        ),
+    )
+    (isfinite(T_cold) && isfinite(T_warm) && T_warm > T_cold) || throw(
+        ArgumentError(
+            "snow_albedo_temp_warm ($T_warm) must be finite and strictly greater than snow_albedo_temp_cold ($T_cold)",
+        ),
+    )
+    ZenithAngleAlbedoModel(
+        α_0,
+        Δα,
+        k,
+        FT(β),
+        FT(x0),
+        FT(δ_sp),
+        FT(α_0_warm),
+        FT(T_cold),
+        FT(T_warm),
+    )
 end
+
+ZenithAngleAlbedoModel(α_0::FT, Δα::FT, k::FT, β::FT, x0::FT) where {FT} =
+    ZenithAngleAlbedoModel(α_0, Δα, k; β, x0)
 
 function ZenithAngleAlbedoModel(
     toml_dict::CP.ParamDict;
@@ -156,8 +199,26 @@ function ZenithAngleAlbedoModel(
     k = toml_dict["k"],
     β = toml_dict["beta"],
     x0 = toml_dict["x0"],
+    δ_sp = haskey(toml_dict.data, "snow_spectral_albedo_contrast") ?
+           toml_dict["snow_spectral_albedo_contrast"] : zero(typeof(α_0)),
+    α_0_warm = haskey(toml_dict.data, "alpha_0_warm") ?
+               toml_dict["alpha_0_warm"] : -one(typeof(α_0)),
+    T_cold = haskey(toml_dict.data, "snow_albedo_temp_cold") ?
+             toml_dict["snow_albedo_temp_cold"] : typeof(α_0)(272.0),
+    T_warm = haskey(toml_dict.data, "snow_albedo_temp_warm") ?
+             toml_dict["snow_albedo_temp_warm"] : typeof(α_0)(273.15),
 )
-    return ZenithAngleAlbedoModel(α_0, Δα, k, β = β, x0 = x0)
+    return ZenithAngleAlbedoModel(
+        α_0,
+        Δα,
+        k;
+        β = β,
+        x0 = x0,
+        δ_sp = δ_sp,
+        α_0_warm = α_0_warm,
+        T_cold = T_cold,
+        T_warm = T_warm,
+    )
 end
 
 """
@@ -863,6 +924,17 @@ function ClimaLand.make_update_aux(model::SnowModel{FT}) where {FT}
             parameters.earth_param_set,
         )
 
+        # Update bulk snow temperature before snow albedo so temperature-
+        # conditioned albedo parameterizations see current-step `p.snow.T`
+        # (including on Step 0 initialization).
+        @. p.snow.T = snow_bulk_temperature(
+            Y.snow.U,
+            Y.snow.S,
+            p.snow.q_l,
+            parameters.ΔS,
+            parameters.earth_param_set,
+        )
+
         update_snow_albedo!(
             p.snow.α_snow,
             parameters.α_snow,
@@ -870,19 +942,11 @@ function ClimaLand.make_update_aux(model::SnowModel{FT}) where {FT}
             p,
             t,
             parameters.earth_param_set,
-        ) # This could depend on ρ_snow
+        ) # This could depend on ρ_snow and p.snow.T
 
         @. p.snow.κ = snow_thermal_conductivity(
             parameters.κ_snow,
             p.snow.ρ_snow,
-            parameters.earth_param_set,
-        )
-
-        @. p.snow.T = snow_bulk_temperature(
-            Y.snow.U,
-            Y.snow.S,
-            p.snow.q_l,
-            parameters.ΔS,
             parameters.earth_param_set,
         )
 

@@ -367,5 +367,227 @@ for FT in (Float32, Float64)
                 @test maximum(α_snow) <= FT(1)
             end
         end
+
+        # S2-MP mean-preserving VIS/NIR snow albedo split (0-ULP at δ_sp = 0)
+        @test (@inferred Snow.spectral_albedo_contrast(
+            Snow.ConstantAlbedoModel(FT(0.8)),
+        )) === FT(0)
+        m_w1b = Snow.ZenithAngleAlbedoModel(
+            FT(0.72),
+            FT(0.14),
+            FT(1.96);
+            β = FT(0.97),
+            x0 = FT(0.2),
+            δ_sp = FT(0.15),
+            α_0_warm = FT(0.64),
+            T_cold = FT(272.0),
+            T_warm = FT(273.15),
+        )
+        @test (@inferred Snow.spectral_albedo_contrast(m_w1b)) === FT(0.15)
+        for α_val in FT.([0.0, 0.2, 0.6, 0.72, 0.95, 1.0])
+            # δ_sp = 0: exact 0-ULP identity
+            @test (@inferred Snow.snow_albedo_par(α_val, FT(0))) === α_val
+            @test (@inferred Snow.snow_albedo_nir(α_val, FT(0))) === α_val
+            for δ in FT.([0.15, 0.5, 1.0])
+                a_par = @inferred Snow.snow_albedo_par(α_val, δ)
+                a_nir = @inferred Snow.snow_albedo_nir(α_val, δ)
+                @test α_val <= a_par <= FT(1)
+                @test FT(0) <= a_nir <= α_val
+                @test isapprox(
+                    FT(0.5) * (a_par + a_nir),
+                    α_val;
+                    atol = 4 * eps(FT),
+                )
+            end
+        end
+
+        # C¹ temperature-conditioned α_0(T_snow) helper + ZenithAngleAlbedoModel
+        @test (@inferred Snow.snow_alpha_0_eff(
+            FT(272.5),
+            FT(0.72),
+            FT(0.64),
+            FT(272.0),
+            FT(273.15),
+        )) isa FT
+        @test Snow.snow_alpha_0_eff(
+            FT(260.0),
+            FT(0.72),
+            FT(0.64),
+            FT(272.0),
+            FT(273.15),
+        ) === FT(0.72)
+        @test Snow.snow_alpha_0_eff(
+            FT(272.0),
+            FT(0.72),
+            FT(0.64),
+            FT(272.0),
+            FT(273.15),
+        ) === FT(0.72)
+        @test Snow.snow_alpha_0_eff(
+            FT(273.15),
+            FT(0.72),
+            FT(0.64),
+            FT(272.0),
+            FT(273.15),
+        ) === FT(0.64)
+        @test Snow.snow_alpha_0_eff(
+            FT(275.0),
+            FT(0.72),
+            FT(0.64),
+            FT(272.0),
+            FT(273.15),
+        ) === FT(0.64)
+        T_mid = FT(0.5) * (FT(272.0) + FT(273.15))
+        @test Snow.snow_alpha_0_eff(
+            T_mid,
+            FT(0.72),
+            FT(0.64),
+            FT(272.0),
+            FT(273.15),
+        ) ≈ FT(0.68)
+        # C¹ flat slope at both endpoints
+        h = FT(1e-3)
+        @test abs(
+            Snow.snow_alpha_0_eff(
+                FT(272.0) + h,
+                FT(0.72),
+                FT(0.64),
+                FT(272.0),
+                FT(273.15),
+            ) - FT(0.72),
+        ) / h < FT(1e-3)
+        @test abs(
+            Snow.snow_alpha_0_eff(
+                FT(273.15) - h,
+                FT(0.72),
+                FT(0.64),
+                FT(272.0),
+                FT(273.15),
+            ) - FT(0.64),
+        ) / h < FT(1e-3)
+
+        # update_snow_albedo! 0-ULP bypass when α_0_warm < 0 + active T_snow ramp
+        p_T = (;
+            snow = (;
+                ρ_snow = fill(FT(200), 4),
+                T = FT.([265.0, 272.0, T_mid, 273.15]),
+            ),
+            drivers = (; cosθs = FT(0.5)),
+        )
+        m_off = Snow.ZenithAngleAlbedoModel(
+            FT(0.72),
+            FT(0.14),
+            FT(1.96);
+            β = FT(0.97),
+            x0 = FT(0.2),
+        )
+        m_eq = Snow.ZenithAngleAlbedoModel(
+            FT(0.72),
+            FT(0.14),
+            FT(1.96);
+            β = FT(0.97),
+            x0 = FT(0.2),
+            α_0_warm = FT(0.72),
+        )
+        α_off = zeros(FT, 4)
+        α_eq = zeros(FT, 4)
+        α_on = zeros(FT, 4)
+        update_snow_albedo!(α_off, m_off, nothing, p_T, 0.0, param_set)
+        update_snow_albedo!(α_eq, m_eq, nothing, p_T, 0.0, param_set)
+        update_snow_albedo!(α_on, m_w1b, nothing, p_T, 0.0, param_set)
+        # ε → 0⁺ continuity as α_0_warm → α_0
+        @test α_eq ≈ α_off
+        # Cold points (T <= 272 K) match m_off; warm point (T = 273.15 K) is darker
+        @test α_on[1] ≈ α_off[1]
+        @test α_on[2] ≈ α_off[2]
+        @test α_on[4] < α_on[3] < α_on[2]
+
+        # TOML round-trip: default TOML, Wave-1B override TOML, and legacy dict
+        m_def_toml = Snow.ZenithAngleAlbedoModel(toml_dict)
+        @test m_def_toml.δ_sp === FT(0)
+        @test m_def_toml.α_0_warm === FT(-1)
+        @test m_def_toml.T_cold === FT(272.0)
+        @test m_def_toml.T_warm === FT(273.15)
+        mktempdir() do td
+            ov_path = joinpath(td, "w1b_snow_albedo.toml")
+            write(
+                ov_path,
+                """
+                [alpha_0]
+                value = 0.72
+                type = "float"
+                [alpha_0_warm]
+                value = 0.64
+                type = "float"
+                [snow_albedo_temp_cold]
+                value = 272.0
+                type = "float"
+                [snow_albedo_temp_warm]
+                value = 273.15
+                type = "float"
+                [delta_alpha]
+                value = 0.14
+                type = "float"
+                [snow_spectral_albedo_contrast]
+                value = 0.15
+                type = "float"
+                """,
+            )
+            td_w1b = LP.create_toml_dict(FT; override_files = [ov_path])
+            m_ov = Snow.ZenithAngleAlbedoModel(td_w1b)
+            @test m_ov.α_0 === FT(0.72)
+            @test m_ov.α_0_warm === FT(0.64)
+            @test m_ov.T_cold === FT(272.0)
+            @test m_ov.T_warm === FT(273.15)
+            @test m_ov.Δα === FT(0.14)
+            @test m_ov.δ_sp === FT(0.15)
+            @test m_ov.β === FT(0.97)
+        end
+        # Backward-compat dict missing the 4 new keys
+        legacy_dict = deepcopy(toml_dict)
+        for k in (
+            "snow_spectral_albedo_contrast",
+            "alpha_0_warm",
+            "snow_albedo_temp_cold",
+            "snow_albedo_temp_warm",
+        )
+            delete!(legacy_dict.data, k)
+        end
+        m_leg = Snow.ZenithAngleAlbedoModel(legacy_dict)
+        @test m_leg == m_def_toml
+
+        # Validation errors
+        @test_throws ArgumentError Snow.ZenithAngleAlbedoModel(
+            FT(0.72),
+            FT(0.14),
+            FT(1.96);
+            δ_sp = FT(-0.01),
+        )
+        @test_throws ArgumentError Snow.ZenithAngleAlbedoModel(
+            FT(0.72),
+            FT(0.14),
+            FT(1.96);
+            δ_sp = FT(1.01),
+        )
+        @test_throws ArgumentError Snow.ZenithAngleAlbedoModel(
+            FT(0.72),
+            FT(0.14),
+            FT(1.96);
+            α_0_warm = FT(1.05),
+        )
+        @test_throws ArgumentError Snow.ZenithAngleAlbedoModel(
+            FT(0.72),
+            FT(0.14),
+            FT(1.96);
+            T_cold = FT(273.15),
+            T_warm = FT(273.15),
+        )
+        @test_throws ArgumentError Snow.ZenithAngleAlbedoModel(
+            FT(0.72),
+            FT(0.14),
+            FT(1.96);
+            T_cold = FT(274.0),
+            T_warm = FT(273.0),
+        )
     end
 end
