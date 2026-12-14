@@ -6,6 +6,7 @@ main
   or above its depressed freezing point when the liquid water fraction is
   strictly between the moisture floor and porosity. Roundoff in the soil
   retention curve could previously produce a small nonzero source.
+  PR [#2015](https://github.com/CliMA/ClimaLand.jl/pull/2015)
 
 v1.17.1
 ----
