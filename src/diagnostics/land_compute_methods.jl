@@ -1216,6 +1216,19 @@ function compute_canopy_temperature!(
         )
     end
 end
+function compute_rel_soil_water_content!(out,
+    Y,
+    p,
+    t,
+    land_model::Union{SoilCanopyModel,LandModel,EnergyHydrology})
+    soil = get_soil(land_model)
+    if isnothing(out)
+        out = zeros(soil.domain.space.subsurface)
+        fill!(field_values(out), NaN)
+    end
+    out .= (p.soil.θ_l .- soil.parameters.θ_r ) ./ (soil.parameters.ν .- soil.parameters.θ_r)
+    return out
+end
 
 @diagnostic_compute "soil_water_content" Union{
     SoilCanopyModel,

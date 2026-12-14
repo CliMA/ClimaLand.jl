@@ -171,6 +171,8 @@ diagnostics = ClimaLand.default_diagnostics(
     model,
     start_date,
     outdir;
+    output_vars = ["vcmax25", "rswc"],
+    reduction_period = :eightdaily,
     conservation_period = Day(10),
 )
 simulation =
@@ -201,24 +203,4 @@ if PROGNOSTIC_LAI
     )
 end
 ClimaLand.Simulations.solve!(simulation)
-CONSERVATION ? LandSimVis.check_conservation(simulation; savedir = root_path) :
-nothing
 
-LandSimVis.make_annual_timeseries(simulation; savedir = root_path)
-LandSimVis.make_heatmaps(simulation; savedir = root_path, date = stop_date)
-leaderboard_data_sources = ["ERA5", "FlagshipCarbonMetrics"]
-PROGNOSTIC_LAI && push!(leaderboard_data_sources, "FlagshipVegetationMetrics")
-LandSimVis.make_leaderboard_plots(
-    simulation;
-    savedir = root_path,
-    leaderboard_data_sources,
-    spin_up_months,
-)
-
-if LONGER_RUN
-    include("../ilamb/ilamb_conversion.jl")
-    make_compatible_with_ILAMB(
-        joinpath(root_path, "global_diagnostics", "output_active"),
-        joinpath(root_path, "global_diagnostics", "ILAMB_diagnostics"),
-    )
-end

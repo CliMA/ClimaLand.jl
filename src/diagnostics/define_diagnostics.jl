@@ -1222,6 +1222,16 @@ function define_diagnostics!(land_model, possible_diags)
         compute! = (out, Y, p, t) ->
             compute_soil_water_content!(out, Y, p, t, land_model),
     )
+    conditional_add_diagnostic_variable!(
+        possible_diags;
+        short_name = "rswc",
+        long_name = "Relative Soil Water Content",
+        standard_name = "rel_soil_water_content",
+        units = "m^3 m^-3",
+        comments = "The volume of soil water per volume of pore space. (depth resolved)",
+        compute! = (out, Y, p, t) ->
+            compute_rel_soil_water_content!(out, Y, p, t, land_model),
+    )
 
     conditional_add_diagnostic_variable!(
         possible_diags;

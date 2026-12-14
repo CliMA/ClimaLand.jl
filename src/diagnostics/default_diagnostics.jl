@@ -80,7 +80,7 @@ get_period(::Val{:every_dt}, dt) = Second(dt)
 get_period(::Val{:halfhourly}, dt) = Minute(30)
 get_period(::Val{:hourly}, dt) = Hour(1)
 get_period(::Val{:daily}, dt) = Day(1)
-get_period(::Val{:tendaily}, dt) = Day(10)
+get_period(::Val{:eightdaily}, dt) = Day(8)
 get_period(::Val{:monthly}, dt) = Month(1)
 get_period(val, dt) = @error("Diagnostic reduction period $val not supported.")
 
@@ -513,6 +513,7 @@ variable(s) each diagnostic comes from.
 function get_possible_diagnostics(model::EnergyHydrology)
     diagnostics = [
         "swc",
+        "rswc",
         "si",
         "sie",
         "tsoil",
