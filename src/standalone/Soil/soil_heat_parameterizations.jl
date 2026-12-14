@@ -118,7 +118,11 @@ function phase_change_source(
     ψw0 = matric_potential(hydrology_cm, effective_saturation(ν, θtot, θ_r))
     # Equation (23) of Dall'Amico
     θstar = inverse_matric_potential(hydrology_cm, ψw0 + ψT) * (ν - θ_r) + θ_r
-    return (θ_l - θstar) / τ
+    # Without ice or thermal forcing, inverting the retention curve can
+    # only introduce roundoff unless the water content was clipped.
+    interior = (θ_r + sqrt(eps(FT)) < θ_l) & (θ_l < ν)
+    equilibrium = iszero(θ_i) & iszero(ψT) & interior
+    return ifelse(equilibrium, zero(FT), θ_l - θstar) / τ
 end
 
 """

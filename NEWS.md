@@ -2,6 +2,10 @@ ClimaLand.jl Release Notes
 ========================
 main
 ----
+- ![][badge-🐛bugfix] Ice-free soil now retains exactly zero phase change at
+  or above its depressed freezing point when the liquid water fraction is
+  strictly between the moisture floor and porosity. Roundoff in the soil
+  retention curve could previously produce a small nonzero source.
 
 v1.17.1
 ----
