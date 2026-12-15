@@ -413,6 +413,295 @@ end
     @test all((==)(0), ClimaCore.Fields.field2array(p.drivers.cosθs)) # cos(zenith angle) at nighttime should be 0
 end
 
+# Function barriers for CPU zero-allocation checks on compute_PAR!/compute_NIR!.
+function _alloc_compute_par_nir(par_buf, nir_buf, rt, rad, p, t)
+    ClimaLand.Canopy.compute_PAR!(par_buf, rt, rad, p, t)
+    ClimaLand.Canopy.compute_NIR!(nir_buf, rt, rad, p, t)
+    return @allocated begin
+        ClimaLand.Canopy.compute_PAR!(par_buf, rt, rad, p, t)
+        ClimaLand.Canopy.compute_NIR!(nir_buf, rt, rad, p, t)
+    end
+end
+
+@testset "Spectral SW CoupledRadiativeFluxes and band albedos" begin
+    for FT in (Float32, Float64)
+        toml_dict = LP.create_toml_dict(FT)
+        start_date = DateTime(Date(2020, 6, 15), Time(12, 0, 0))
+        domain = ClimaLand.Domains.Column(;
+            zlim = (FT(-2), FT(0)),
+            nelements = 5,
+            longlat = (FT(-92.2), FT(38.7)),
+        )
+        surface_domain = ClimaLand.Domains.obtain_surface_domain(domain)
+        coords = ClimaLand.Domains.coordinates(domain)
+
+        # Default spectral_sw = false omits SW_d_vis/SW_d_nir.
+        crf_inner = ClimaLand.CoupledRadiativeFluxes{FT, Nothing, Nothing}(
+            nothing,
+            nothing,
+        )
+        @test crf_inner.spectral_sw === false
+        @test isnothing(crf_inner.cosθs) && isnothing(crf_inner.start_date)
+        crf_def = ClimaLand.CoupledRadiativeFluxes{FT}()
+        @test crf_def.spectral_sw === false
+        crf_nz_spec = ClimaLand.CoupledRadiativeFluxes{FT}(; spectral_sw = true)
+        @test crf_nz_spec.spectral_sw === true
+        crf_type_spec = ClimaLand.CoupledRadiativeFluxes(FT; spectral_sw = true)
+        @test crf_type_spec.spectral_sw === true
+        crf = ClimaLand.CoupledRadiativeFluxes{FT}(
+            start_date;
+            latitude = coords.surface.lat,
+            longitude = coords.surface.long,
+            toml_dict,
+        )
+        crf_spec = ClimaLand.CoupledRadiativeFluxes{FT}(
+            start_date;
+            latitude = coords.surface.lat,
+            longitude = coords.surface.long,
+            toml_dict,
+            spectral_sw = true,
+        )
+        @test crf.spectral_sw === false
+        @test crf_spec.spectral_sw === true
+
+        p_def = (; drivers = ClimaLand.initialize_drivers((crf,), coords))
+        p_spec = (; drivers = ClimaLand.initialize_drivers((crf_spec,), coords))
+        p_nz_spec =
+            (; drivers = ClimaLand.initialize_drivers((crf_nz_spec,), coords))
+        @test keys(p_def.drivers) == (:SW_d, :LW_d, :cosθs, :frac_diff)
+        @test keys(p_spec.drivers) ==
+              (:SW_d, :LW_d, :cosθs, :frac_diff, :SW_d_vis, :SW_d_nir)
+        @test keys(p_nz_spec.drivers) == keys(p_spec.drivers)
+
+        # Broadband 50/50 fallback (0-ULP) and active two-band routing.
+        atmos, prf = ClimaLand.prescribed_analytic_forcing(FT; toml_dict)
+        p_prf = (; drivers = ClimaLand.initialize_drivers((prf,), coords))
+        p_prf.drivers.SW_d .= FT(400)
+        p_def.drivers.SW_d .= FT(400)
+        p_spec.drivers.SW_d .= FT(400)
+        p_spec.drivers.SW_d_vis .= FT(180)
+        p_spec.drivers.SW_d_nir .= FT(220)
+        par_buf = similar(p_def.drivers.SW_d)
+        nir_buf = similar(p_def.drivers.SW_d)
+        for rt in (
+            ClimaLand.Canopy.BeerLambertModel{FT}(surface_domain, toml_dict),
+            ClimaLand.Canopy.TwoStreamModel{FT}(surface_domain, toml_dict),
+        )
+            @inferred ClimaLand.Canopy.compute_PAR!(
+                par_buf,
+                rt,
+                prf,
+                p_prf,
+                FT(0),
+            )
+            @inferred ClimaLand.Canopy.compute_NIR!(
+                nir_buf,
+                rt,
+                prf,
+                p_prf,
+                FT(0),
+            )
+            @test all(
+                Array(parent(par_buf)) .===
+                Array(parent(p_prf.drivers.SW_d)) ./ 2,
+            )
+            @test all(
+                Array(parent(nir_buf)) .===
+                Array(parent(p_prf.drivers.SW_d)) ./ 2,
+            )
+
+            @inferred ClimaLand.Canopy.compute_PAR!(
+                par_buf,
+                rt,
+                crf,
+                p_def,
+                FT(0),
+            )
+            @inferred ClimaLand.Canopy.compute_NIR!(
+                nir_buf,
+                rt,
+                crf,
+                p_def,
+                FT(0),
+            )
+            @test all(
+                Array(parent(par_buf)) .===
+                Array(parent(p_def.drivers.SW_d)) ./ 2,
+            )
+            @test all(
+                Array(parent(nir_buf)) .===
+                Array(parent(p_def.drivers.SW_d)) ./ 2,
+            )
+
+            @inferred ClimaLand.Canopy.compute_PAR!(
+                par_buf,
+                rt,
+                crf_spec,
+                p_spec,
+                FT(0),
+            )
+            @inferred ClimaLand.Canopy.compute_NIR!(
+                nir_buf,
+                rt,
+                crf_spec,
+                p_spec,
+                FT(0),
+            )
+            @test all(Array(parent(par_buf)) .=== FT(180))
+            @test all(Array(parent(nir_buf)) .=== FT(220))
+
+            if ClimaComms.device(surface_domain.space.surface) isa
+               ClimaComms.CPUSingleThreaded
+                @test _alloc_compute_par_nir(
+                    par_buf,
+                    nir_buf,
+                    rt,
+                    crf,
+                    p_def,
+                    FT(0),
+                ) == 0
+                @test _alloc_compute_par_nir(
+                    par_buf,
+                    nir_buf,
+                    rt,
+                    crf_spec,
+                    p_spec,
+                    FT(0),
+                ) == 0
+            end
+        end
+
+        # Verify surface_albedo_par/nir on LandModel, SoilCanopyModel, and
+        # default AbstractModel fallback, plus flux-weighted broadband parity.
+        LAI = TimeVaryingInput((t) -> FT(2.0))
+        biomass = ClimaLand.Canopy.PrescribedBiomassModel{FT}(;
+            LAI,
+            SAI = FT(0.5),
+            RAI = FT(1),
+            rooting_depth = FT(1),
+            height = FT(0.3),
+        )
+        land = ClimaLand.LandModel{FT}(
+            (; atmos, radiation = crf_nz_spec),
+            LAI,
+            toml_dict,
+            domain,
+            FT(450);
+            prognostic_land_components = (:canopy, :snow, :soil),
+            biomass,
+        )
+        Y_l, p_l, _ = ClimaLand.initialize(land)
+        Y_l.soil.ϑ_l .= FT(0.25)
+        Y_l.soil.θ_i .= FT(0)
+        ρc_l = ClimaLand.Soil.volumetric_heat_capacity.(
+            Y_l.soil.ϑ_l,
+            Y_l.soil.θ_i,
+            land.soil.parameters.ρc_ds,
+            land.soil.parameters.earth_param_set,
+        )
+        Y_l.soil.ρe_int .= ClimaLand.Soil.volumetric_internal_energy.(
+            Y_l.soil.θ_i,
+            ρc_l,
+            FT(290),
+            land.soil.parameters.earth_param_set,
+        )
+        Y_l.canopy.energy.T .= FT(290)
+        Y_l.snow.S .= FT(0)
+        Y_l.snow.S_l .= FT(0)
+        Y_l.snow.U .= FT(0)
+        p_l.drivers.SW_d .= FT(400)
+        p_l.drivers.SW_d_vis .= FT(180)
+        p_l.drivers.SW_d_nir .= FT(220)
+        p_l.drivers.LW_d .= FT(350)
+        p_l.drivers.cosθs .= FT(0.8)
+        p_l.drivers.frac_diff .= FT(0.25)
+        ClimaLand.make_set_initial_cache(land)(p_l, Y_l, FT(0))
+        ClimaLand.make_update_implicit_cache(land)(p_l, Y_l, FT(0))
+
+        α_par = @inferred ClimaLand.surface_albedo_par(land, Y_l, p_l)
+        α_nir = @inferred ClimaLand.surface_albedo_nir(land, Y_l, p_l)
+        α_bb = @inferred ClimaLand.surface_albedo(land, Y_l, p_l)
+        @test Array(parent(α_par)) ==
+              Array(parent(p_l.canopy.radiative_transfer.par.refl))
+        @test Array(parent(α_nir)) ==
+              Array(parent(p_l.canopy.radiative_transfer.nir.refl))
+        exp_sw_u =
+            FT(180) .* Array(parent(α_par)) .+ FT(220) .* Array(parent(α_nir))
+        @test Array(parent(p_l.SW_u)) ≈ exp_sw_u
+        @test Array(parent(α_bb)) ≈ exp_sw_u ./ FT(400)
+
+        # Nighttime (SW_d = SW_d_vis = SW_d_nir = 0, cosθs = 0): band albedos
+        # remain finite in (0, 1] on LandModel.
+        p_l.drivers.SW_d .= zero(FT)
+        p_l.drivers.SW_d_vis .= zero(FT)
+        p_l.drivers.SW_d_nir .= zero(FT)
+        p_l.drivers.cosθs .= zero(FT)
+        ClimaLand.make_set_initial_cache(land)(p_l, Y_l, FT(0))
+        ClimaLand.make_update_implicit_cache(land)(p_l, Y_l, FT(0))
+        α_par_n = Array(parent(ClimaLand.surface_albedo_par(land, Y_l, p_l)))
+        α_nir_n = Array(parent(ClimaLand.surface_albedo_nir(land, Y_l, p_l)))
+        @test all(x -> isfinite(x) && zero(FT) < x <= one(FT), α_par_n)
+        @test all(x -> isfinite(x) && zero(FT) < x <= one(FT), α_nir_n)
+
+        # Default AbstractModel fallback delegates to surface_albedo.
+        soil_bb = Array(
+            parent(
+                Base.materialize(ClimaLand.surface_albedo(land.soil, Y_l, p_l)),
+            ),
+        )
+        @test Array(
+            parent(
+                Base.materialize(
+                    ClimaLand.surface_albedo_par(land.soil, Y_l, p_l),
+                ),
+            ),
+        ) == soil_bb
+        @test Array(
+            parent(
+                Base.materialize(
+                    ClimaLand.surface_albedo_nir(land.soil, Y_l, p_l),
+                ),
+            ),
+        ) == soil_bb
+
+        # SoilCanopyModel surface_albedo_par/nir return canopy-ground refl.
+        scm_canopy = ClimaLand.Canopy.CanopyModel{FT}(
+            surface_domain,
+            (;
+                atmos,
+                radiation = crf_nz_spec,
+                ground = ClimaLand.PrognosticGroundConditions{FT}(),
+            ),
+            LAI,
+            toml_dict;
+            prognostic_land_components = (:canopy, :soil, :soilco2),
+            biomass,
+        )
+        scm = ClimaLand.SoilCanopyModel{FT}(
+            (; atmos, radiation = crf_nz_spec),
+            LAI,
+            toml_dict,
+            domain;
+            canopy = scm_canopy,
+        )
+        Y_s, p_s, _ = ClimaLand.initialize(scm)
+        p_s.canopy.radiative_transfer.par .=
+            Ref((; abs = FT(0.8), refl = FT(0.08), trans = FT(0.12)))
+        p_s.canopy.radiative_transfer.nir .=
+            Ref((; abs = FT(0.4), refl = FT(0.42), trans = FT(0.18)))
+        @test all(
+            Array(
+                parent(@inferred ClimaLand.surface_albedo_par(scm, Y_s, p_s)),
+            ) .=== FT(0.08),
+        )
+        @test all(
+            Array(
+                parent(@inferred ClimaLand.surface_albedo_nir(scm, Y_s, p_s)),
+            ) .=== FT(0.42),
+        )
+    end
+end
+
 @testset "Ground Conditions" begin
     for FT in (Float32, Float64)
         soil_driver = PrescribedGroundConditions{FT}()

@@ -26,6 +26,8 @@ ClimaLand.component_temperature
 ClimaLand.component_specific_humidity
 ClimaLand.surface_roughness_model
 ClimaLand.surface_displacement_height
+ClimaLand.surface_albedo_par
+ClimaLand.surface_albedo_nir
 ClimaLand.get_update_surface_temperature_function
 ClimaLand.get_update_surface_humidity_function
 ClimaLand.get_∂T_sfc∂T_function

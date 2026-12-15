@@ -2,6 +2,13 @@ ClimaLand.jl Release Notes
 ========================
 main
 ----
+- ![][badge-✨feature] Added `surface_albedo_par` and `surface_albedo_nir`
+  helpers (defaulting to broadband `surface_albedo`, returning canopy-ground
+  `par.refl` and `nir.refl` on `LandModel` and `SoilCanopyModel`) and optional
+  `spectral_sw::Bool = false` on `CoupledRadiativeFluxes` to allocate
+  `SW_d_vis` and `SW_d_nir` and route `compute_PAR!` and `compute_NIR!` to them
+  when present.
+  PR [#2014](https://github.com/CliMA/ClimaLand.jl/pull/2014)
 
 v1.17.1
 ----

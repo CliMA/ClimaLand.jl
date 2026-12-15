@@ -638,6 +638,11 @@ function ClimaLand.Soil.sublimation_source(
     return ClimaLand.Soil.SoilSublimation{FT}()
 end
 
+ClimaLand.surface_albedo_par(::SoilCanopyModel, Y, p) =
+    p.canopy.radiative_transfer.par.refl
+ClimaLand.surface_albedo_nir(::SoilCanopyModel, Y, p) =
+    p.canopy.radiative_transfer.nir.refl
+
 function ClimaLand.get_drivers(model::SoilCanopyModel)
     return (
         model.canopy.boundary_conditions.atmos,

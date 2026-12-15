@@ -1404,6 +1404,10 @@ Returns the surface albedo for the land model, which is computed
 from the ratio of the upwelling and downwelling shortwave radiation.
 """
 ClimaLand.surface_albedo(::LandModel, Y, p) = p.α_sfc
+ClimaLand.surface_albedo_par(::LandModel, Y, p) =
+    p.canopy.radiative_transfer.par.refl
+ClimaLand.surface_albedo_nir(::LandModel, Y, p) =
+    p.canopy.radiative_transfer.nir.refl
 
 """
     make_set_initial_cache(model::LandModel)
