@@ -346,9 +346,10 @@ for FT in (Float32, Float64)
             (toml_dict["sum_fvh"] - toml_dict["f_h"]) * 2/π * sin(acos(μ))
         land_mask = Array(parent(domain.space.surface.grid.mask.is_active))[:]
         @test all(
-            Array(parent(G))[land_mask] .-
-            Array(parent(compute_G.(BL_model.parameters.G_Function, μ)))[land_mask] .≈
-            0,
+            abs.(
+                Array(parent(G))[land_mask] .-
+                Array(parent(compute_G.(BL_model.parameters.G_Function, μ)))[land_mask],
+            ) .< eps(FT),
         )
         @test all(Array(parent(G))[land_mask] .> 0)
         output = ClimaLand.Canopy.canopy_sw_rt_env_beer_lambert.(
