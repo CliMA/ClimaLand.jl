@@ -33,6 +33,7 @@ ClimaLand.Canopy.TwoStreamParameters(toml_dict::CP.ParamDict)
 ```@docs
 ClimaLand.Canopy.ConstantGFunction
 ClimaLand.Canopy.CLMGFunction
+ClimaLand.Canopy.EnvGFunction
 ```
 
 ## Methods
@@ -48,6 +49,7 @@ ClimaLand.Canopy.leaf_absorption_fraction
 ClimaLand.Canopy.leaf_fAPAR
 ClimaLand.Canopy.canopy_sw_rt_beer_lambert
 ClimaLand.Canopy.canopy_sw_rt_env_beer_lambert
+ClimaLand.Canopy.canopy_ground_sw_fractions
 ClimaLand.Canopy.canopy_sw_rt_two_stream
 ClimaLand.Canopy.extinction_coeff
 ClimaLand.Canopy.compute_G

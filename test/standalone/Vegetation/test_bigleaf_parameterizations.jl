@@ -69,13 +69,16 @@ for FT in (Float32, Float64)
         FAPAR = getproperty.(output, :abs)
         FTPAR = getproperty.(output, :trans)
         FRPAR = getproperty.(output, :refl)
-        @test all(@. FTPAR ≈ exp(-K * LAI * RTparams.Ω))
+        τ_canopy = @. exp(-K * LAI * RTparams.Ω)
+        α_canopy = @. RTparams.α_PAR_leaf * (1 - τ_canopy)
+        @test all(@. FTPAR ≈ τ_canopy / (1 - α_canopy * α_soil_PAR))
         @test all(@. FRPAR ≈ FT(1) - FAPAR - FTPAR * (1 - α_soil_PAR))
 
         @test all(
             @. FAPAR ≈
-               (1 - RTparams.α_PAR_leaf) .* (1 - exp(-K * LAI * RTparams.Ω)) .*
-               (1 .+ α_soil_PAR .* exp(-K * LAI * RTparams.Ω))
+               (1 - RTparams.α_PAR_leaf) *
+               (1 - τ_canopy) *
+               (1 + α_soil_PAR * FTPAR)
         )
         To = photosynthesisparams.To
         Vcmax =
@@ -360,8 +363,10 @@ for FT in (Float32, Float64)
         residual = 1 .- output.refl .- (output.abs .+ output.trans .* (1-α_g))
         @test all(abs.(Array(parent(residual))[land_mask]) .< eps(FT)*10)
         p = (;
-            canopy = (; radiative_transfer = (; par = (; abs = FT(2.0),))),
-            biomass = (; area_index = (; leaf = LAI, stem = FT(1))),
+            canopy = (;
+                radiative_transfer = (; par = (; abs = FT(2.0),)),
+                biomass = (; area_index = (; leaf = LAI, stem = FT(1))),
+            )
         )
         @test ClimaLand.Canopy.leaf_fAPAR(p, BL_model) == FT(2.0)
     end

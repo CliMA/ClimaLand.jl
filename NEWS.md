@@ -2,9 +2,13 @@ ClimaLand.jl Release Notes
 ========================
 main
 ----
-- ![][badge-✨feature] Adds an environmentally informed set of parameters
-for Beer-Lambert radiative transfer; makes this the default scheme
-PR [#2011](https://github.com/CliMA/ClimaLand.jl/pull/2012)
+- ![][badge-✨feature] Added `EnvBeerLambertModel`, a Beer-Lambert radiative
+  transfer scheme with leaf albedos and a leaf angle distribution learned from
+  environmental conditions, and made it the default. The `BeerLambertModel`
+  now also sums the reflections between canopy and ground, so its `trans` is
+  the total flux reaching the ground, and `leaf_fAPAR` takes the radiative
+  transfer model as a second argument.
+  PR [#2012](https://github.com/CliMA/ClimaLand.jl/pull/2012)
 - ![][badge-✨feature] Added `surface_albedo_par` and `surface_albedo_nir`
   helpers (defaulting to broadband `surface_albedo`, returning canopy-ground
   `par.refl` and `nir.refl` on `LandModel` and `SoilCanopyModel`) and optional
