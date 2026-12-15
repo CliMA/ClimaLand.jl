@@ -2,6 +2,9 @@ ClimaLand.jl Release Notes
 ========================
 main
 ----
+
+v1.17.2
+----
 - ![][badge-🐛bugfix] ![][badge-🤖precisionΔ] Fixed `canopy_sw_rt_two_stream`
   radiative spikes (`O(10⁵ W m⁻²)` / `NaN`) in `Float32` near the
   direct-diffuse resonance (`cosθs ≈ 0.874` for CLM NIR optics) and
