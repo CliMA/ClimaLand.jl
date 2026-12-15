@@ -863,8 +863,7 @@ function define_diagnostics!(land_model, possible_diags)
         standard_name = "z_frost",
         units = "m",
         comments = "None",
-        compute! = (out, Y, p, t) ->
-            compute_z_frost!(out, Y, p, t, land_model),
+        compute! = (out, Y, p, t) -> compute_z_frost!(out, Y, p, t, land_model),
     )
 
     conditional_add_diagnostic_variable!(

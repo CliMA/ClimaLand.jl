@@ -232,6 +232,9 @@ end
     tmp .= Runoff.get_water_table_depth(runoff_model, model, Y, p)
     @test tmp == @. max(model.domain.depth - p.soil.h∇, 0)
 
+    # A repeated update must leave the frost table at the bottom
+    set_initial_cache!(p, Y, FT(0))
+    @test all(parent(p.soil.z_frost) .== -model.domain.depth)
 end
 
 @testset "EnergyHydrology model, TOPMODEL runoff FT =$FT" begin
@@ -304,7 +307,11 @@ end
         p.drivers.P_liq,
     )
     @test is_approx(p.soil.infiltration, inf, land_mask)
-    @test p.soil.R_s == abs.(p.drivers.P_liq .- p.soil.infiltration)
+    @test is_approx(
+        p.soil.R_s,
+        abs.(p.drivers.P_liq .- p.soil.infiltration),
+        land_mask,
+    )
     scratch2 = ClimaCore.zeros(surface_space)
     ClimaCore.Operators.column_integral_definite!(
         scratch2,

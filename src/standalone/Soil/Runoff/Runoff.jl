@@ -306,7 +306,7 @@ function update_infiltration_water_flux!(
     @. is_impermeable = 0
     @. p.soil.R_ess = 0
     z_frost = p.soil.z_frost
-    @. z_frost += (-1 * bedrock_depth) #
+    @. z_frost = -bedrock_depth # no frozen layers: the table sits on the bottom
     # Surface runoff first
     ic = soil_infiltration_capacity(model, Y, p) # should be non-allocating
     @. p.soil.is_saturated =

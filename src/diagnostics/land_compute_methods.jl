@@ -541,11 +541,7 @@ end
     SoilCanopyModel,
     LandModel,
 } p.soil.infiltration
-@diagnostic_compute "z_frost" Union{
-    EnergyHydrology,
-    SoilCanopyModel,
-    LandModel,
-} p.soil.z_frost
+@diagnostic_compute "z_frost" Union{EnergyHydrology, SoilCanopyModel, LandModel} p.soil.z_frost
 @diagnostic_compute "soil_hydraulic_conductivity" Union{
     SoilCanopyModel,
     LandModel,
@@ -921,8 +917,12 @@ function compute_water_table_depth!(
         fill!(field_values(out), NaN) # fill with NaNs, even over the ocean
     end
 
-    out .=
-        Runoff.get_water_table_depth(soil.boundary_conditions.top.runoff, soil, Y, p)
+    out .= Runoff.get_water_table_depth(
+        soil.boundary_conditions.top.runoff,
+        soil,
+        Y,
+        p,
+    )
     return out
 end
 
