@@ -17,8 +17,14 @@ ClimaLand.Canopy.BeerLambertModel{FT}(
     domain,
     toml_dict::CP.ParamDict;
 ) where {FT <: AbstractFloat}
+ClimaLand.Canopy.EnvBeerLambertModel
+ClimaLand.Canopy.EnvBeerLambertModel{FT}(
+    domain,
+    toml_dict::CP.ParamDict;
+) where {FT <: AbstractFloat}
 ClimaLand.Canopy.BeerLambertParameters
 ClimaLand.Canopy.BeerLambertParameters(toml_dict::CP.ParamDict)
+ClimaLand.Canopy.EnvBeerLambertParameters
 ClimaLand.Canopy.TwoStreamParameters
 ClimaLand.Canopy.TwoStreamParameters(toml_dict::CP.ParamDict)
 ```
@@ -27,6 +33,7 @@ ClimaLand.Canopy.TwoStreamParameters(toml_dict::CP.ParamDict)
 ```@docs
 ClimaLand.Canopy.ConstantGFunction
 ClimaLand.Canopy.CLMGFunction
+ClimaLand.Canopy.EnvGFunction
 ```
 
 ## Methods
@@ -41,6 +48,8 @@ ClimaLand.Canopy.plant_area_weighted
 ClimaLand.Canopy.leaf_absorption_fraction
 ClimaLand.Canopy.leaf_fAPAR
 ClimaLand.Canopy.canopy_sw_rt_beer_lambert
+ClimaLand.Canopy.canopy_sw_rt_env_beer_lambert
+ClimaLand.Canopy.canopy_ground_sw_fractions
 ClimaLand.Canopy.canopy_sw_rt_two_stream
 ClimaLand.Canopy.extinction_coeff
 ClimaLand.Canopy.compute_G

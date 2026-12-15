@@ -339,7 +339,7 @@ function update_photosynthesis!(p, Y, model::FarquharModel, canopy)
     An = p.canopy.photosynthesis.An
     GPP = p.canopy.photosynthesis.GPP
     T_canopy = canopy_temperature(canopy.energy, canopy, Y, p)
-    f_abs = leaf_fAPAR(p) # PAR absorbed by leaves
+    f_abs = leaf_fAPAR(p, canopy.radiative_transfer) # PAR absorbed by leaves
     c_co2_air = p.drivers.c_co2
     P_air = p.drivers.P
     T_air = p.drivers.T

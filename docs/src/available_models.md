@@ -83,7 +83,8 @@ unless otherwise noted.
 | Parameterization type                 | Available options                                           |
 | ------------------------------------- | ------------------------------------------------------------|
 | `AbstractAutotrophicRespirationModel` | `AutotrophicRespirationModel` (default)                     |
-| `AbstractRadiationModel`              | `TwoStreamModel` (default)                                  |
+| `AbstractRadiationModel`              | `EnvBeerLambertModel` (default)                             |
+|                                       | `TwoStreamModel`                                            |
 |                                       | `BeerLambertModel`                                          |
 | `AbstractPhotosynthesisModel`         | `FarquharModel` (default)                                   |
 |                                       | `PModel`                                                    |

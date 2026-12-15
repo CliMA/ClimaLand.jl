@@ -11,7 +11,7 @@
 # with non-default parameterizations within the soil and canopy components.
 
 # This time, we'll use non-default parameterizations for one canopy component:
-# - radiative transfer: change from the default `TwoStreamModel` to `BeerLambertModel`
+# - radiative transfer: change from the default `EnvBeerLambertModel` to `BeerLambertModel`
 # and one snow component:
 # - snow albedo: change from the default `ConstantAlbedo` to `ZenithAngleAlbedoModel`
 

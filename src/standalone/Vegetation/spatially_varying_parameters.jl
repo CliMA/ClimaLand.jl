@@ -7,6 +7,59 @@ import ClimaUtilities.ClimaArtifacts: @clima_artifact
 import ClimaLand: Artifacts
 
 zeros_to_val(x, v) = x == 0 ? eltype(x)(v) : x
+nans_to_val(x, val) = isnan(x) ? eltype(x)(val) : x
+nans_to_one(x) = nans_to_val(x, 1)
+
+"""
+    env_canopy_radiation_parameters(
+        surface_space;
+        regridder_type = :InterpolationsRegridder,
+        extrapolation_bc = (
+            Interpolations.Periodic(),
+            Interpolations.Flat(),
+            Interpolations.Flat(),
+        ),
+        interpolation_method = Interpolations.Constant(),
+    )
+
+Reads the leaf albedos in the PAR and NIR bands used by the
+`EnvBeerLambertModel` from the `leaf_optical_properties` artifact, and regrids
+them to the `surface_space` of the simulation. Points without data take the
+median of the map over land. Returns a NamedTuple of ClimaCore Fields,
+`(; α_PAR_leaf, α_NIR_leaf)`.
+"""
+function env_canopy_radiation_parameters(
+    surface_space;
+    regridder_type = :InterpolationsRegridder,
+    extrapolation_bc = (
+        Interpolations.Periodic(),
+        Interpolations.Flat(),
+        Interpolations.Flat(),
+    ),
+    interpolation_method = Interpolations.Constant(),
+)
+    context = ClimaComms.context(surface_space)
+    artifact_path = ClimaLand.Artifacts.leaf_optical_properties_path(; context)
+    α_PAR_leaf = SpaceVaryingInput(
+        artifact_path,
+        "par_albedo",
+        surface_space;
+        regridder_type,
+        regridder_kwargs = (; extrapolation_bc, interpolation_method),
+    )
+    α_PAR_leaf .= nans_to_val.(α_PAR_leaf, 0.063)# This is the median of the non NaN values over land
+
+    α_NIR_leaf = SpaceVaryingInput(
+        artifact_path,
+        "nir_albedo",
+        surface_space;
+        regridder_type,
+        regridder_kwargs = (; extrapolation_bc, interpolation_method),
+    )
+    α_NIR_leaf .= nans_to_val.(α_NIR_leaf, 0.291)# This is the median of the non NaN values over land
+
+    return (; α_PAR_leaf = α_PAR_leaf, α_NIR_leaf = α_NIR_leaf)
+end
 
 """
     clm_canopy_radiation_parameters(
@@ -64,7 +117,6 @@ function clm_canopy_radiation_parameters(
 
     # TwoStreamModel parameters
     # Clumping index missing value is NaN - set to 1
-    nans_to_one(x) = isnan(x) ? eltype(x)(1) : x
     Ω = SpaceVaryingInput(
         joinpath(modis_ci_artifact_path, "He_et_al_2012_1x1.nc"),
         "ci",

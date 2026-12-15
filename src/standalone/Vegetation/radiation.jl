@@ -1,5 +1,7 @@
 export BeerLambertParameters,
     BeerLambertModel,
+    EnvBeerLambertParameters,
+    EnvBeerLambertModel,
     TwoStreamParameters,
     TwoStreamModel,
     canopy_radiant_energy_fluxes!,
@@ -30,6 +32,28 @@ end
 
 # Make the ConstantGFunction broadcastable
 Base.broadcastable(G::ConstantGFunction) = tuple(G)
+
+"""
+    EnvGFunction
+
+A type for a constant G function, only to be used with the EnvBeerLambertModel
+as it was calibrated within the context of that model. The leaf angle distribution
+is modeled as a blend of vertical, horizontal, and spherically distributed leaves,
+where μ=cosZ, fh is the fraction of horizontal leaves, sum_fvh is the sum of the fraction
+of horizontal and vertical leaves, such that 1-sum_fvh is the fraction of spherically
+distributed leaves:
+
+`G = fh* μ + (1-sum_fvh) * 1/2 + (sum_fvh - fh) * 2/π * sin(acos(μ))`
+"""
+struct EnvGFunction{FT} <: AbstractGFunction{FT}
+    "Fraction of leaves with a horizontal leaf angle distribution"
+    fh::FT
+    "Fraction of leaves with a horizontal or vertical leaf angle distribution"
+    sum_fvh::FT
+end
+
+# Make the EnvGFunction broadcastable
+Base.broadcastable(G::EnvGFunction) = tuple(G)
 
 """
     CLMGFunction
@@ -94,6 +118,66 @@ function BeerLambertModel{FT}(
     parameters::BeerLambertParameters{FT},
 ) where {FT <: AbstractFloat}
     return BeerLambertModel{eltype(parameters), typeof(parameters)}(parameters)
+end
+
+"""
+    EnvBeerLambertParameters{
+        FT <: AbstractFloat,
+        G <: EnvGFunction,
+        F <: Union{FT, ClimaCore.Fields.Field},
+    }
+
+The required parameters for the environmentally determined
+Beer-Lambert radiative transfer model.
+
+In this model, α_leaf has been modelled offline using a collection
+of environmentally determined inputs, such as growing season length,
+Vcmax25 (predicted by the P-model), and tree share (which can be predicted by our
+prognostic LAI model).
+$(DocStringExtensions.FIELDS)
+"""
+Base.@kwdef struct EnvBeerLambertParameters{
+    FT <: AbstractFloat,
+    G <: EnvGFunction,
+    F <: Union{FT, ClimaCore.Fields.Field},
+}
+    "PAR leaf reflectance (unitless)"
+    α_PAR_leaf::F
+    "NIR leaf reflectance (unitless)"
+    α_NIR_leaf::F
+    "Emissivity of the canopy (unitless)"
+    ϵ_canopy::FT
+    "Extinction coefficient for longwave (unitless)"
+    K_lw::FT
+    "Extinction coefficient for diffuse shortwave (unitless)"
+    K_diff::FT
+    "Typical wavelength per PAR photon (m)"
+    λ_γ_PAR::FT
+    "Leaf angle distribution function"
+    G_Function::G
+end
+
+Base.eltype(::EnvBeerLambertParameters{FT}) where {FT} = FT
+
+"""
+    EnvBeerLambertModel{FT, BLP <: EnvBeerLambertParameters{FT}} <: AbstractRadiationModel{FT}
+
+A Beer-Lambert model for canopy shortwave radiative transfer, with leaf albedos
+and a leaf angle distribution learned from observations of land albedo and
+fAPAR. The transmittance blends direct and diffuse light, and stems are not
+represented. See [`canopy_sw_rt_env_beer_lambert`](@ref).
+"""
+struct EnvBeerLambertModel{FT, BLP <: EnvBeerLambertParameters{FT}} <:
+       AbstractRadiationModel{FT}
+    parameters::BLP
+end
+
+function EnvBeerLambertModel{FT}(
+    parameters::EnvBeerLambertParameters{FT},
+) where {FT <: AbstractFloat}
+    return EnvBeerLambertModel{eltype(parameters), typeof(parameters)}(
+        parameters,
+    )
 end
 
 """
@@ -215,11 +299,9 @@ end
 Base.broadcastable(RT::AbstractRadiationModel) = tuple(RT)
 
 ClimaLand.name(model::AbstractRadiationModel) = :radiative_transfer
-ClimaLand.auxiliary_vars(model::Union{BeerLambertModel, TwoStreamModel}) =
+ClimaLand.auxiliary_vars(model::AbstractRadiationModel) =
     (:nir_d, :par_d, :nir, :par, :LW_n, :SW_n, :ϵ)
-ClimaLand.auxiliary_types(
-    model::Union{BeerLambertModel{FT}, TwoStreamModel{FT}},
-) where {FT} = (
+ClimaLand.auxiliary_types(model::AbstractRadiationModel{FT}) where {FT} = (
     FT,
     FT,
     NamedTuple{(:abs, :refl, :trans), Tuple{FT, FT, FT}},
@@ -228,7 +310,7 @@ ClimaLand.auxiliary_types(
     FT,
     FT,
 )
-ClimaLand.auxiliary_domain_names(::Union{BeerLambertModel, TwoStreamModel}) =
+ClimaLand.auxiliary_domain_names(m::AbstractRadiationModel) =
     (:surface, :surface, :surface, :surface, :surface, :surface, :surface)
 
 """
@@ -480,6 +562,25 @@ function compute_G(G::CLMGFunction, cosθs::FT) where {FT}
 end
 
 """
+    compute_G(
+        G::EnvGFunction,
+        cosθs,
+    )
+
+Returns the leaf angle distribution value for the EnvGFunction as a function of the
+cosine of the solar zenith angle. See the documentation for `EnvGFunction`.
+
+`cosθs` is not clipped here: `canopy_sw_rt_env_beer_lambert` clamps it to be
+positive before calling this function.
+"""
+function compute_G(G::EnvGFunction, cosθs::FT) where {FT}
+    sum_fvh = G.sum_fvh
+    fh = G.fh
+    μ = cosθs
+    return fh * μ + (1-sum_fvh) * 1/2 + (sum_fvh - fh) * 2/π * sin(acos(μ))
+end
+
+"""
     stem_area_fraction(LAI, SAI)
 
 Return the fraction `SAI/(LAI + SAI)` of the plant area index that is stem
@@ -516,7 +617,7 @@ Called from `leaf_fAPAR`.
     ifelse(LAI + SAI > 0, LAI / max(LAI + SAI, eps(one(LAI))), one(LAI))
 
 """
-    leaf_fAPAR(p)
+    leaf_fAPAR(p, ::AbstractRadiationModel)
 
 Return a lazy field with the fraction of incident PAR absorbed by leaves: the
 canopy (leaf + stem) absorbed fraction `p.canopy.radiative_transfer.par.abs`
@@ -524,12 +625,22 @@ times the leaf share of the plant area index. This is the absorbed PAR that
 drives photosynthesis and fluorescence; the total canopy absorption enters the
 canopy energy balance.
 """
-function leaf_fAPAR(p)
+function leaf_fAPAR(p, ::AbstractRadiationModel)
     area_index = p.canopy.biomass.area_index
     return @. lazy(
         p.canopy.radiative_transfer.par.abs *
         leaf_absorption_fraction(area_index.leaf, area_index.stem),
     )
+end
+
+"""
+    leaf_fAPAR(p, ::EnvBeerLambertModel)
+
+Return a lazy field with the fraction of incident PAR absorbed by leaves. For
+the EnvBeerLambertModel, stems are not taken into account.
+"""
+function leaf_fAPAR(p, ::EnvBeerLambertModel)
+    return @. lazy(p.canopy.radiative_transfer.par.abs)
 end
 
 """
@@ -578,6 +689,56 @@ function compute_fractional_absorbances!(
         RTP.Ω,
         plant_area_weighted(RTP.α_NIR_leaf, RTP.α_NIR_stem, LAI, SAI),
         LAI + SAI,
+        α_soil_NIR,
+    )
+end
+
+"""
+    compute_fractional_absorbances!(
+        p,
+        RT::EnvBeerLambertModel{FT},
+        LAI,
+        _,
+        α_soil_PAR,
+        α_soil_NIR,
+    )
+
+Computes the PAR and NIR fractional absorbances, reflectances, and transmittances
+for a canopy in the case of the environmentally determined Beer-Lambert model.
+
+The absorbances are a function of the leaf area index, the cosine of the zenith
+angle, the leaf angle distribution, the diffuse fraction, the diffuse
+extinction coefficient, the leaf albedo, and the ground albedo in the PAR and
+NIR bands. Stems are not represented, so the stem area index is not used.
+Returns a NamedTuple of NamedTuple, of the form:
+(; par = (; refl = , trans = , abs = ),  nir = (; refl = , trans = , abs = ))
+"""
+function compute_fractional_absorbances!(
+    p,
+    RT::EnvBeerLambertModel{FT},
+    LAI,
+    _, # placeholder since other methods of `compute_fractional_absorbances` use SAI
+    α_soil_PAR,
+    α_soil_NIR,
+) where {FT}
+    RTP = RT.parameters
+    cosθs = p.drivers.cosθs
+    @. p.canopy.radiative_transfer.par = canopy_sw_rt_env_beer_lambert(
+        RTP.G_Function,
+        RTP.K_diff,
+        p.drivers.frac_diff,
+        cosθs,
+        RTP.α_PAR_leaf,
+        LAI,
+        α_soil_PAR,
+    )
+    @. p.canopy.radiative_transfer.nir = canopy_sw_rt_env_beer_lambert(
+        RTP.G_Function,
+        RTP.K_diff,
+        p.drivers.frac_diff,
+        cosθs,
+        RTP.α_NIR_leaf,
+        LAI,
         α_soil_NIR,
     )
 end
@@ -648,22 +809,16 @@ end
         Ω::FT,
         α_leaf::FT,
         LAI::FT,
-        α_soil::FT,
+        α_g::FT,
     )
 
 Computes the absorbed, reflected, and transmitted flux fractions by radiation band.
 
 This applies the Beer-Lambert law, which is a function of leaf reflectance
 (`α_leaf`), the leaf angle distribution and zenith angle (defined via `G_Function`, and `cosθs`), leaf area index (`LAI`),
-and the albedo of the soil (`α_soil`).
+and the albedo of the ground (`α_g`).
 
-Returns a tuple of reflected, absorbed, and transmitted radiation fractions.
-Canopy absorption accounts for:
-
-    Downward pass: (1 - `α_leaf`) * (1 - transmitted_fraction)
-    Ground reflects: `α_soil` * transmitted_fraction back upward
-    Upward pass: Canopy absorbs additional fraction of reflected light
-    Note: This does NOT account for multiple scattering within canopy or leaf transmittance (assumed to be zero).
+Returns a NamedTuple `(; abs, refl, trans)`; see [`canopy_ground_sw_fractions`](@ref).
 """
 function canopy_sw_rt_beer_lambert(
     G_Function,
@@ -671,31 +826,67 @@ function canopy_sw_rt_beer_lambert(
     Ω::FT,
     α_leaf::FT,
     LAI::FT,
-    α_soil::FT,
+    α_g::FT,
 ) where {FT}
     K = extinction_coeff(G_Function, cosθs)
-    transmitted_fraction = exp(-K * LAI * Ω)
-    absorbed_downwards_pass = (1 - transmitted_fraction) * (1 - α_leaf)
-    reflected_downwards_pass = α_leaf * (1 - transmitted_fraction)
-    # soil absorbs (1-α_soil)*transmitted_fraction
-    # soil reflects α_soil*transmitted_fraction
-    upwelling_from_soil = α_soil * transmitted_fraction
-    absorbed_upwards_pass =
-        upwelling_from_soil * (1 - transmitted_fraction) * (1 - α_leaf)
-    reflected_upwards_pass =
-        upwelling_from_soil * (1 - transmitted_fraction) * α_leaf
-    transmitted_upwards_pass = upwelling_from_soil * transmitted_fraction
-    # total canopy absorbed fraction = absorbed_downwards_pass+absorbed_upwards_pass
-    # do not track second reflection off of canopy (reflected_upwards_pass) - instead just count this as part of the pass through
-    upwelling_from_land =
-        reflected_downwards_pass +
-        reflected_upwards_pass +
-        transmitted_upwards_pass
-    return (;
-        abs = absorbed_downwards_pass + absorbed_upwards_pass,
-        refl = upwelling_from_land,
-        trans = transmitted_fraction,
+    T = exp(-K * LAI * Ω)
+    return canopy_ground_sw_fractions(T, α_leaf, α_g)
+end
+
+"""
+    canopy_sw_rt_env_beer_lambert(
+        G_Function,
+        K_diff::FT,
+        f_diff::FT,
+        cosθs::FT,
+        α_leaf::FT,
+        LAI::FT,
+        α_g::FT,
     )
+
+Computes the absorbed, reflected, and transmitted flux fractions by radiation
+band for the [`EnvBeerLambertModel`](@ref).
+
+The transmittance of one pass through the canopy blends direct light, with
+extinction coefficient `G(cosθs)/cosθs` from the leaf angle distribution
+`G_Function`, and diffuse light, with extinction coefficient `K_diff`,
+weighted by the diffuse fraction `f_diff`:
+`T = (1 - f_diff) exp(-G/cosθs LAI) + f_diff exp(-K_diff LAI)`.
+
+Returns a NamedTuple `(; abs, refl, trans)`; see [`canopy_ground_sw_fractions`](@ref).
+"""
+function canopy_sw_rt_env_beer_lambert(
+    G_Function,
+    K_diff::FT,
+    f_diff::FT,
+    cosθs::FT,
+    α_leaf::FT,
+    LAI::FT,
+    α_g::FT,
+) where {FT}
+    cosθs = max(cosθs, eps(FT))
+    G = compute_G(G_Function, cosθs)
+    K_dir = min(G / cosθs, FT(100))
+    T = exp(-K_dir * LAI) * (1 - f_diff) + f_diff * exp(-K_diff * LAI)
+    return canopy_ground_sw_fractions(T, α_leaf, α_g)
+end
+
+"""
+    canopy_ground_sw_fractions(T, α_leaf, α_g)
+
+Returns the fractions of incident shortwave radiation absorbed by the canopy
+(`abs`), reflected by the land (`refl`), and reaching the ground (`trans`), for
+a canopy with single-pass transmittance `T` and albedo `α_c = α_leaf (1 - T)`
+above a ground with albedo `α_g`, summing all reflections between canopy and
+ground. The ground absorbs `(1 - α_g) trans`, and
+`abs + refl + (1 - α_g) trans = 1`.
+"""
+function canopy_ground_sw_fractions(T, α_leaf, α_g)
+    α_c = α_leaf * (1 - T)
+    gs_sum = T / (1 - α_c * α_g)
+    R = α_c + T * α_g * gs_sum
+    C_abs = (1 - α_c - T) * (α_g * gs_sum + 1)
+    return (; abs = C_abs, refl = R, trans = gs_sum)
 end
 
 """
@@ -886,10 +1077,11 @@ Updates the following cache variables in place:
   and NIR: p.canopy.radiative_transfer.par, .nir
 - canopy emissivity: p.canopy.radiative_transfer.ϵ
 
-Leaves and stems are treated as randomly mixed canopy elements, with the plant
-area index `LAI + SAI` and plant-area-weighted optical properties (Sellers et
-al., 1996). The leaf share of the absorbed PAR is given by
-[`leaf_fAPAR`](@ref).
+In the `BeerLambertModel` and `TwoStreamModel`, leaves and stems are treated as
+randomly mixed canopy elements, with the plant area index `LAI + SAI` and
+plant-area-weighted optical properties (Sellers et al., 1996); the
+`EnvBeerLambertModel` does not represent stems. The leaf share of the absorbed
+PAR is given by [`leaf_fAPAR`](@ref).
 
 This implies that all concrete types of AbstractRadiationModel must
 set these variables.

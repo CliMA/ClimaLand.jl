@@ -616,6 +616,57 @@ function BeerLambertModel{FT}(
     return BeerLambertModel{FT, typeof(parameters)}(parameters)
 end
 
+"""
+    EnvBeerLambertModel{FT}(
+        domain,
+        toml_dict::CP.ParamDict;
+        optical_properties = env_canopy_radiation_parameters(domain.space.surface),
+        sum_fvh = toml_dict["sum_fvh"],
+        fh = toml_dict["f_h"],
+        ϵ_canopy = toml_dict["canopy_emissivity"],
+        K_lw = toml_dict["canopy_K_lw"],
+        K_diff = toml_dict["K_diff"],
+    ) where {FT <: AbstractFloat}
+
+Creates an environmentally informed Beer-Lambert model for canopy radiative
+transfer on the provided domain.
+
+The leaf albedos in the PAR and NIR bands are read from the
+`leaf_optical_properties` artifact by `env_canopy_radiation_parameters`. The
+leaf angle distribution (`fh`, `sum_fvh`) and the diffuse extinction
+coefficient `K_diff` were fit together with these maps, and default to the
+values in the toml dictionary; see [`EnvGFunction`](@ref).
+"""
+function EnvBeerLambertModel{FT}(
+    domain,
+    toml_dict::CP.ParamDict;
+    optical_properties = env_canopy_radiation_parameters(domain.space.surface),
+    sum_fvh = toml_dict["sum_fvh"],
+    fh = toml_dict["f_h"],
+    ϵ_canopy = toml_dict["canopy_emissivity"],
+    K_lw = toml_dict["canopy_K_lw"],
+    K_diff = toml_dict["K_diff"],
+) where {FT <: AbstractFloat}
+
+    # default value for keyword args must be converted manually
+    # automatic conversion not possible to Union types
+    α_PAR_leaf = FT.(optical_properties.α_PAR_leaf)
+    α_NIR_leaf = FT.(optical_properties.α_NIR_leaf)
+    λ_γ_PAR = toml_dict["wavelength_per_PAR_photon"]
+    G_Function = EnvGFunction{FT}(fh, sum_fvh)
+    parameters =
+        EnvBeerLambertParameters{FT, typeof(G_Function), typeof(α_PAR_leaf)}(;
+            G_Function,
+            α_PAR_leaf,
+            α_NIR_leaf,
+            ϵ_canopy,
+            K_lw,
+            K_diff,
+            λ_γ_PAR,
+        )
+    return EnvBeerLambertModel{FT, typeof(parameters)}(parameters)
+end
+
 ## Stomatal conductance models
 """
     MedlynConductanceModel{FT}(
@@ -880,7 +931,7 @@ end
         prognostic_land_components = (:canopy,),
         biomass = PrescribedBiomassModel{FT}(domain, LAI, modis_max_lai(domain.space.surface), toml_dict),
         autotrophic_respiration = default_autotrophic_respiration(biomass, toml_dict),
-        radiative_transfer = TwoStreamModel{FT}(domain, toml_dict),
+        radiative_transfer = EnvBeerLambertModel{FT}(domain, toml_dict),
         photosynthesis = PModel{FT}(domain, toml_dict),
         conductance = PModelConductance{FT}(toml_dict),
         soil_moisture_stress = TuzetMoistureStressModel{FT}(toml_dict),
@@ -929,7 +980,7 @@ function CanopyModel{FT}(
         biomass,
         toml_dict,
     ),
-    radiative_transfer = TwoStreamModel{FT}(domain, toml_dict),
+    radiative_transfer = EnvBeerLambertModel{FT}(domain, toml_dict),
     photosynthesis = PModel{FT}(domain, toml_dict),
     conductance = PModelConductance{FT}(toml_dict),
     soil_moisture_stress = TuzetMoistureStressModel{FT}(toml_dict),
@@ -1037,7 +1088,7 @@ function CanopyModel{FT}(
         biomass,
         toml_dict,
     ),
-    radiative_transfer = TwoStreamModel{FT}(domain, toml_dict),
+    radiative_transfer = EnvBeerLambertModel{FT}(domain, toml_dict),
     photosynthesis = PModel{FT}(domain, toml_dict),
     conductance = PModelConductance{FT}(domain, toml_dict),
     soil_moisture_stress = TuzetMoistureStressModel{FT}(toml_dict),
