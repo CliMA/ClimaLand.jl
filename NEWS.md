@@ -2,6 +2,16 @@ ClimaLand.jl Release Notes
 ========================
 main
 ----
+- ![][badge-🐛bugfix] ![][badge-🤖precisionΔ] Fixed `canopy_sw_rt_two_stream`
+  radiative spikes (`O(10⁵ W m⁻²)` / `NaN`) in `Float32` near the
+  direct-diffuse resonance (`cosθs ≈ 0.874` for CLM NIR optics) and
+  eliminated low-sun and `α_soil → 0` cancellation by keeping the function
+  in uniform `FT` precision, shifting `K` away from `h` within
+  `3√eps(FT)`, simplifying the boundary coefficients, and telescoping the
+  layer absorption sum to top and bottom canopy fluxes. Near the resonance,
+  the flux fractions change by up to `~1e-3` in `Float32`, with a jump of up
+  to `~1.5e-3` across it. `n_layers` no longer affects the result.
+  PR [#2016](https://github.com/CliMA/ClimaLand.jl/pull/2016)
 - ![][badge-✨feature] Added `surface_albedo_par` and `surface_albedo_nir`
   helpers (defaulting to broadband `surface_albedo`, returning canopy-ground
   `par.refl` and `nir.refl` on `LandModel` and `SoilCanopyModel`) and optional

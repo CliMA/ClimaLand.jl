@@ -545,7 +545,8 @@ Canopy emissivity and wavelength per PAR photon are currently treated
 as constants; these can be passed in as Floats by kwarg.
 Otherwise the default values from ClimaParams.jl are used.
 
-The number of layers in the canopy is set by `n_layers`, which defaults to 20.
+`n_layers` is currently unused and retained for API compatibility: the two-stream
+solution evaluates the absorption summed over canopy layers analytically.
 """
 function TwoStreamModel{FT}(
     domain,

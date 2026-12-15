@@ -36,6 +36,22 @@ I^{\downarrow} = h_9\exp{(-hL)} + h_{10}\exp{(hL)}
 
 where coefficients such as σ and h1 to h10 are given in Sellers 1985. Note that there is an error in the expression for h4 in the appendix of Sellers 1985. The correct expression may be found in Sellers 1996.
 
+With $b = 1 - (1 - \beta)\omega$ and $c = \omega\beta$ from the ODE above, the
+diffuse eigenvalue is $\overline{\mu} h = \sqrt{b^2 - c^2}$, and the particular
+denominator is $\sigma = (\overline{\mu} K)^2 - (\overline{\mu} h)^2$. Near the
+removable singularity $\overline{\mu} K \to \overline{\mu} h$ ($\sigma \to 0$),
+`canopy_sw_rt_two_stream` keeps uniform `FT` precision and shifts $K$ away from
+$h$ whenever $|\overline{\mu} K - \overline{\mu} h| < \delta$ with
+$\delta = 3\sqrt{\varepsilon_{\mathrm{mach}}}$. In this band, the shift
+changes the flux fractions by up to $\sim 10^{-3}$ in `Float32`
+($\sim 3\times 10^{-8}$ in `Float64`); across
+$\overline{\mu} K = \overline{\mu} h$, where the shift changes sign, they jump
+by up to $\sim 1.5\times 10^{-3}$ in `Float32` ($\sim 6\times 10^{-8}$ in
+`Float64`). Clearing $\alpha_s$ from the soil-boundary denominator and
+simplifying the boundary coefficients avoids division by $\alpha_s \to 0$ and
+low-sun ($K \to 10^6$) cancellation; the layer absorption sum telescopes
+analytically to the canopy top and bottom fluxes.
+
 The model has the following variables:
 
 | Output | Symbol | Unit | Range |
