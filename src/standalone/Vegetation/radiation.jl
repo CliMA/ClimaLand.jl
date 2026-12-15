@@ -132,10 +132,9 @@ Base.@kwdef struct TwoStreamParameters{
     Ω::F
     "Typical wavelength per PAR photon (m)"
     λ_γ_PAR::FT
-    "Number of layers to partition the canopy into when integrating the
-    absorption over the canopy vertically. Unrelated to the number of layers in
-    the vertical discretization of the canopy for the plant hydraulics model.
-    (Constant, and should eventually move to ClimaParams)"
+    "Number of canopy layers. Currently unused and retained for API
+    compatibility: `canopy_sw_rt_two_stream` evaluates the absorption summed
+    over canopy layers analytically."
     n_layers::UInt64
     "Leaf angle distribution function"
     G_Function::G
@@ -704,7 +703,6 @@ end
         G_Function,
         Ω::FT,
         n_layers::UInt64,
-        SW_d::FT,
         α_leaf::FT,
         τ_leaf::FT,
         LAI::FT,
@@ -713,15 +711,46 @@ end
         frac_diff::FT,
     )
 
-Computes the absorbed, reflected, and transmitted flux fractions by radiation band.
+Compute the absorbed, reflected, and transmitted canopy shortwave fractions
+using the Dickinson (1983) / Sellers (1985) two-stream solution in uniform
+floating-point precision `FT`.
 
-This applies the two-stream radiative transfer solution which takes into account
-the impacts of scattering within the canopy. The function takes in all
-parameters from the parameter struct of a TwoStreamModel, along with the
-incident radiation, LAI, extinction coefficient K, soil albedo from the
-canopy soil_driver, the cosine of the solar zenith angle, and τ.
+# Arguments
 
-Returns a tuple of reflected, absorbed, and transmitted radiation fractions.
+  - `G_Function`: Leaf angle distribution function (`ConstantGFunction` or
+    `CLMGFunction`).
+  - `Ω::FT`: Clumping index [-], in `(0, 1]`.
+  - `n_layers::UInt64`: Canopy layer count [-]. Currently unused and retained
+    for API compatibility; layer absorption telescopes analytically to top and
+    bottom boundary fluxes.
+  - `α_leaf::FT`: Canopy element reflectance [-], in `[0, 1]`.
+  - `τ_leaf::FT`: Canopy element transmittance [-], in `[0, 1 - α_leaf]`.
+  - `LAI::FT`: Plant area index [m² m⁻²], `>= 0`.
+  - `cosθs::FT`: Cosine of the solar zenith angle [-]; values `<= 0` are
+    floored at `eps(FT)`.
+  - `α_soil::FT`: Ground albedo [-], in `[0, 1]`.
+  - `frac_diff::FT`: Diffuse fraction of incident radiation [-], in `[0, 1]`.
+
+# Returns
+
+A named tuple `(; abs, refl, trans)` of absorbed, reflected, and downward
+transmitted flux fractions. `trans` represents the downward flux at the canopy
+bottom and can exceed `1` when `α_soil` is large due to multiple reflections
+between canopy and soil; energy conservation obeys
+`(1 - α_soil) * trans + abs + refl ≈ 1`.
+
+# Numerical Regularization
+
+  - `ω = α_leaf + τ_leaf` is clipped to `[1e-4, 1 - 1e-4]`, `cosθs` is floored
+    at `eps(FT)`, and `K` is capped at `1e6` in `extinction_coeff`.
+  - Near the direct-diffuse degeneracy `|μ̄ K - μ̄ h| < 3√eps(FT)`, `K` is
+    shifted away from `h` by `δ = 3√eps(FT)` before evaluating the particular
+    solution and transmittance. In the band, the shift changes the flux
+    fractions by up to `~1e-3` (`Float32`) or `~3e-8` (`Float64`); across
+    `μ̄ K = μ̄ h`, where the shift changes sign, they jump by up to `~1.5e-3`
+    (`Float32`) or `~6e-8` (`Float64`).
+  - Boundary coefficients apply `σ + p₃ p₄ = c²` and clear `α_soil` from `u₁`
+    to eliminate `O(μ̄ K)` low-sun and `1 / α_soil` cancellation.
 """
 function canopy_sw_rt_two_stream(
     G_Function,
@@ -734,165 +763,101 @@ function canopy_sw_rt_two_stream(
     α_soil::FT,
     frac_diff::FT,
 ) where {FT}
-    α_soil = max(eps(FT), α_soil) # this prevents division by zero, below.
-    cosθs = max(eps(FT), cosθs) # The insolations package returns cosθs=0 (nighttime), but this assumes cosθs >0
+    # aₛ assumes cosθs > 0; clamp nighttime and zero zenith cosines to eps(FT)
+    cosθs = max(eps(FT), cosθs)
     G = compute_G(G_Function, cosθs)
     K = extinction_coeff(G_Function, cosθs)
-    # Compute μ̄, the average inverse diffuse optical length per LAI
-    μ̄ = 1 / max(2G, eps(FT))
+    # Average inverse diffuse optical depth per unit LAI
+    μ̄ = one(FT) / max(FT(2) * G, eps(FT))
 
-    # Clip this to prevent dividing by zero; the sum must also be < 1. Note that using eps(FT)
-    # as the threshold leads to numerical errors, so we use 1e-4
-    ω = min(max(α_leaf + τ_leaf, FT(1e-4)), 1 - FT(1e-4))
+    # Bounds [1e-4, 1 - 1e-4] avoid division by zero and pure-scattering poles
+    ω = min(max(α_leaf + τ_leaf, FT(1e-4)), one(FT) - FT(1e-4))
 
-    # Compute aₛ, the single scattering albedo
-    aₛ =
-        0.5 * ω * (1 - cosθs * log((abs(cosθs) + 1) / max(abs(cosθs), eps(FT))))
+    # Single scattering albedo aₛ and diffuse upscattering parameter β
+    aₛ = FT(0.5) * ω * (one(FT) - cosθs * log((cosθs + one(FT)) / cosθs))
+    Δατ = α_leaf - τ_leaf
+    c²θ̄ = FT(pi) * G / FT(4)
+    β = FT(0.5) * (ω + Δατ * c²θ̄) / ω
 
-    # Compute β₀, the direct upscattering parameter
-    β₀ = (1 / ω) * aₛ * (1 + μ̄ * K) / (μ̄ * K)
-
-    # Compute β, the diffuse upscattering parameter
-    diff = α_leaf - τ_leaf
-    # With uniform distribution, Dickinson integral becomes following:
-    c²θ̄ = pi * G / 4
-    β = 0.5 * (ω + diff * c²θ̄) / ω
-
-    # Compute coefficients for two-stream solution
-    b = 1 - ω + ω * β
+    # Homogeneous two-stream eigenvalues (b - c == 1 - ω preserves precision)
+    b = one(FT) - ω + ω * β
     c = ω * β
-    d = ω * β₀ * μ̄ * K
-    f = ω * μ̄ * K * (1 - β₀)
-    h = √(b^2 - c^2) / μ̄
-    σ = (μ̄ * K)^2 + c^2 - b^2
+    μh = √max((one(FT) - ω) * (b + c), zero(FT))
+    h = μh / μ̄
 
-    u₁ = b - c / α_soil
-    u₂ = b - c * α_soil
-    u₃ = f + c * α_soil
+    # Shift K outside |μ̄ K - μh| < δ before evaluating d, f, σ, s₂, and p₃/p₄.
+    # Tuned factor 3 trades pole accuracy (≲ 1e-3 Float32, ≲ 3e-8 Float64) for
+    # conservation (~5e-5 Float32, ~1e-9 Float64); the jump at Δμ = 0 is up to
+    # twice the pole error.
+    μK_raw = μ̄ * K
+    Δμ = μK_raw - μh
+    δ = FT(3) * √eps(FT)
+    μK_shifted = ifelse(μh > δ, μh + ifelse(Δμ >= zero(FT), δ, -δ), μh + δ)
+    in_band = abs(Δμ) < δ
+    μK = ifelse(in_band, μK_shifted, μK_raw)
+    K = ifelse(in_band, μK / μ̄, K)
+
+    # Inhomogeneous direct-beam coefficients (β₀ = aₛ (1 + μK) / (ω μK))
+    d = aₛ * (one(FT) + μK)
+    f = ω * μK - d
+    σ = (μK - μh) * (μK + μh)
 
     s₁ = exp(-h * LAI * Ω)
     s₂ = exp(-K * LAI * Ω)
 
-    p₁ = b + μ̄ * h
-    p₂ = b - μ̄ * h
-    p₃ = b + μ̄ * K
-    p₄ = b - μ̄ * K
+    p₁ = b + μh
+    p₂ = b - μh
+    p₃ = b + μK
+    p₄ = b - μK
 
-    d₁ = p₁ * (u₁ - μ̄ * h) / s₁ - p₂ * (u₁ + μ̄ * h) * s₁
-    d₂ = (u₂ + μ̄ * h) / s₁ - (u₂ - μ̄ * h) * s₁
+    # Soil-boundary factors with α_soil cleared from u₁ = b - c / α_soil
+    u₁_m = α_soil * p₂ - c
+    u₁_p = α_soil * p₁ - c
+    u₂_p = p₁ - c * α_soil
+    u₂_m = p₂ - c * α_soil
+    αd₁ = p₁ * u₁_m / s₁ - p₂ * u₁_p * s₁
+    d₂ = u₂_p / s₁ - u₂_m * s₁
 
-    # h coefficients for direct upward flux
+    # Particular amplitudes q₁ = h₁/σ, q₄ = h₄/σ and soil-boundary mismatch
+    # r_bc = (I_dir_up - α_soil * I_dir_dn) / s₂ evaluated via σ + p₃ p₄ = c²
     h₁ = -d * p₄ - c * f
-    h₂ =
-        1 / d₁ * (
-            (d - h₁ / σ * p₃) * (u₁ - μ̄ * h) / s₁ -
-            p₂ * s₂ * (d - c - h₁ / σ * (u₁ + μ̄ * K))
-        )
-    h₃ =
-        -1 / d₁ * (
-            (d - h₁ / σ * p₃) * (u₁ + μ̄ * h) * s₁ -
-            p₁ * s₂ * (d - c - h₁ / σ * (u₁ + μ̄ * K))
-        )
-
-    # h coefficients for direct downward flux
     h₄ = -f * p₃ - c * d
-    h₅ =
-        -1 / d₂ *
-        (h₄ * (u₂ + μ̄ * h) / (σ * s₁) + (u₃ - h₄ / σ * (u₂ - μ̄ * K)) * s₂)
-    h₆ =
-        1 / d₂ *
-        (h₄ / σ * (u₂ - μ̄ * h) * s₁ + (u₃ - h₄ / σ * (u₂ - μ̄ * K)) * s₂)
+    q₁ = h₁ / σ
+    q₄ = h₄ / σ
+    r_bc = q₁ - α_soil * (q₄ + one(FT))
 
-    # h coefficients for diffuse upward flux
-    h₇ = c * (u₁ - μ̄ * h) / (d₁ * s₁)
-    h₈ = -c * s₁ * (u₁ + μ̄ * h) / d₁
+    # Homogeneous coefficients for direct (h₂..h₆) and diffuse (h₇..h₁₀) fluxes
+    h₂ = (c / αd₁) * (-q₄ * u₁_m / s₁ - p₂ * s₂ * r_bc)
+    h₃ = (-c / αd₁) * (-q₄ * u₁_p * s₁ - p₁ * s₂ * r_bc)
+    h₅ = (-one(FT) / d₂) * (q₄ * u₂_p / s₁ - c * r_bc * s₂)
+    h₆ = (one(FT) / d₂) * (q₄ * u₂_m * s₁ - c * r_bc * s₂)
+    h₇ = c * u₁_m / (αd₁ * s₁)
+    h₈ = -c * s₁ * u₁_p / αd₁
+    h₉ = u₂_p / (d₂ * s₁)
+    h₁₀ = -s₁ * u₂_m / d₂
 
-    # h coefficients for diffuse downward flux
-    h₉ = (u₂ + μ̄ * h) / (d₂ * s₁)
-    h₁₀ = -s₁ * (u₂ - μ̄ * h) / d₂
+    # Layer-by-layer absorption telescopes analytically to top (L = 0, exp = 1)
+    # and bottom (L = LAI, exp(-h L Ω) = s₁, exp(-K L Ω) = s₂) fluxes.
+    inv_s₁ = one(FT) / s₁
+    I_dir_up_top = q₁ + h₂ + h₃
+    I_dir_dn_top = (q₄ + one(FT)) + h₅ + h₆
+    I_dif_up_top = h₇ + h₈
+    I_dif_dn_top = h₉ + h₁₀
 
-    # Compute the LAI per layer for this canopy
-    Lₗ = LAI / n_layers
+    I_dir_up_bot = q₁ * s₂ + h₂ * s₁ + h₃ * inv_s₁
+    I_dir_dn_bot = (q₄ + one(FT)) * s₂ + h₅ * s₁ + h₆ * inv_s₁
+    I_dif_up_bot = h₇ * s₁ + h₈ * inv_s₁
+    I_dif_dn_bot = h₉ * s₁ + h₁₀ * inv_s₁
 
-    # Initialize the fraction absorbed value and layer counter
-    F_abs = 0
-    i = 0
+    I_dir_abs = I_dir_up_bot - I_dir_up_top - I_dir_dn_bot + I_dir_dn_top
+    I_dif_abs = I_dif_up_bot - I_dif_up_top - I_dif_dn_bot + I_dif_dn_top
 
-    # Total light reflected from top of canopy
-    F_refl = 0
+    w_dir = one(FT) - frac_diff
+    F_refl = w_dir * I_dir_up_top + frac_diff * I_dif_up_top
+    F_trans = w_dir * I_dir_dn_bot + frac_diff * I_dif_dn_bot
+    F_abs = w_dir * I_dir_abs + frac_diff * I_dif_abs
 
-    # Total light transmitted through the canopy on the downward pass
-    F_trans = 0
-
-    # Intialize vars to save computed fluxes from each layer for the next layer
-    I_dir_up_prev = 0
-    I_dir_dn_prev = 0
-    I_dif_up_prev = 0
-    I_dif_dn_prev = 0
-
-
-    # Compute F_abs in each canopy layer
-    while i <= n_layers
-
-        # Compute cumulative LAI at this layer
-        L = i * Lₗ
-
-        # Compute the direct fluxes into/out of the layer
-        I_dir_up =
-            h₁ * exp(-K * L * Ω) / σ +
-            h₂ * exp(-h * L * Ω) +
-            h₃ * exp(h * L * Ω)
-        I_dir_dn =
-            h₄ * exp(-K * L * Ω) / σ +
-            h₅ * exp(-h * L * Ω) +
-            h₆ * exp(h * L * Ω)
-
-        # Add collimated radiation to downward flux
-        I_dir_dn += exp(-K * L * Ω)
-
-        # Compute the diffuse fluxes into/out of the layer
-        I_dif_up = h₇ * exp(-h * L * Ω) + h₈ * exp(h * L * Ω)
-        I_dif_dn = h₉ * exp(-h * L * Ω) + h₁₀ * exp(h * L * Ω)
-
-        # Energy balance giving radiation absorbed in the layer
-        if i == 0
-            I_dir_abs = 0
-            I_dif_abs = 0
-        else
-            I_dir_abs = I_dir_up - I_dir_up_prev - I_dir_dn + I_dir_dn_prev
-            I_dif_abs = I_dif_up - I_dif_up_prev - I_dif_dn + I_dif_dn_prev
-        end
-
-        if i == 1 # prev = top of layer
-            F_refl =
-                (1 - frac_diff) * I_dir_up_prev + (frac_diff) * I_dif_up_prev
-        end
-        if i == n_layers # not prev = bottom of layer
-            F_trans = (1 - frac_diff) * I_dir_dn + (frac_diff) * I_dif_dn
-        end
-
-
-        # Add radiation absorbed in the layer to total absorbed radiation
-        F_abs += (1 - frac_diff) * I_dir_abs + (frac_diff) * I_dif_abs
-
-        # Save input/output values to compute energy balance of next layer
-        I_dir_up_prev = I_dir_up
-        I_dir_dn_prev = I_dir_dn
-        I_dif_up_prev = I_dif_up
-        I_dif_dn_prev = I_dif_dn
-
-        # Move on to the next layer
-        i += 1
-    end
-
-    # Reflected is reflected from the land surface. F_abs
-    # refers to radiation absorbed by the canopy on either pass.
-    # F_trans refers to the downward pass only. Note that
-    # (1-α_soil)*F_trans + F_abs = total absorbed fraction by land, so the following
-    # must hold
-    # @assert (1 - α_soil) * FT(F_trans) + FT(F_abs) + FT(F_refl) ≈ 1
-    # This is tested in test/standalone/Vegetation/test_two_stream.jl
-    return (; abs = FT(F_abs), refl = FT(F_refl), trans = FT(F_trans))
+    return (; abs = F_abs, refl = F_refl, trans = F_trans)
 end
 
 """
