@@ -165,12 +165,17 @@ end
         },
         Δt;
         prognostic_land_components = (:canopy, :snow, :soil),
+        land_use = LandUse(
+            Domains.obtain_surface_domain(domain).space.surface,
+            toml_dict,
+        ),
         soil = Soil.EnergyHydrology{FT}(
             domain,
             forcing,
             toml_dict;
             prognostic_land_components,
             additional_sources = (ClimaLand.RootExtraction{FT}(),),
+            irrigation = land_use_irrigation(land_use),
         ),
         biomass = nothing,
         canopy = Canopy.CanopyModel{FT}(
@@ -238,6 +243,12 @@ A biomass model other than the default `PrescribedBiomassModel`, e.g. a
 the default soilco2 model receives the litter of the canopy carbon pools, which makes its
 soil organic carbon prognostic (`PrognosticSoilOrganicCarbon`).
 
+By default, the land model has the land use of `LandUse(surface_space, toml_dict)`: the
+irrigation of the irrigated crops of the CLM5 surface data (`DemandIrrigation`), which the
+default soil receives at its surface like rain. The prescribed LAI already includes the
+crops. Pass `land_use = nothing` for no land use. A `soil` passed in is used as is, so it
+has irrigation only if built with an `irrigation`.
+
 Also by default the additional prognostic variables for tracking conservation are not added.
 """
 function LandModel{FT}(
@@ -251,12 +262,17 @@ function LandModel{FT}(
     },
     Δt;
     prognostic_land_components = (:canopy, :snow, :soil),
+    land_use = LandUse(
+        Domains.obtain_surface_domain(domain).space.surface,
+        toml_dict,
+    ),
     soil = Soil.EnergyHydrology{FT}(
         domain,
         forcing,
         toml_dict;
         prognostic_land_components,
         additional_sources = (ClimaLand.RootExtraction{FT}(),),
+        irrigation = land_use_irrigation(land_use),
     ),
     biomass = nothing,
     canopy = Canopy.CanopyModel{FT}(
@@ -335,12 +351,17 @@ end
         },
         Δt;
         prognostic_land_components = (:canopy, :snow, :soil),
+        land_use = LandUse(
+            Domains.obtain_surface_domain(domain).space.surface,
+            toml_dict,
+        ),
         soil = Soil.EnergyHydrology{FT}(
             domain,
             forcing,
             toml_dict;
             prognostic_land_components,
             additional_sources = (ClimaLand.RootExtraction{FT}(),),
+            irrigation = land_use_irrigation(land_use),
         ),
         biomass = nothing,
         canopy = Canopy.CanopyModel{FT}(
@@ -353,7 +374,7 @@ end
             toml_dict;
             prognostic_land_components,
             soil_moisture_stress = Canopy.PiecewiseMoistureStressModel{FT}(domain, toml_dict; soil_params = (;ν = soil.parameters.ν, θ_r = soil.parameters.θ_r, hydrology_cm = soil.parameters.hydrology_cm)),
-            biomass = isnothing(biomass) ? Canopy.ZhouOptimalLAIModel{FT}(Domains.obtain_surface_domain(domain), toml_dict) : biomass,
+            biomass = isnothing(biomass) ? Canopy.ZhouOptimalLAIModel{FT}(Domains.obtain_surface_domain(domain), toml_dict; cropland = land_use_cropland(land_use, Domains.obtain_surface_domain(domain).space.surface)) : biomass,
             hydraulics = Canopy.SteadyStateModel{FT}(),
         ),
         soilco2 = :soilco2 in prognostic_land_components ?
@@ -394,6 +415,16 @@ A different biomass model, e.g. a `ZhouOptimalLAIModel` with a prescribed tree s
 `canopy` passed with it must use that same biomass model. With a `PrognosticCarbonModel`,
 the default soilco2 model receives the litter of the canopy carbon pools.
 
+By default, the land model has the land use of `LandUse(surface_space, toml_dict)`: the
+irrigation of the irrigated crops of the CLM5 surface data (`DemandIrrigation`), which the
+default soil receives at its surface like rain, and, in the default
+`ZhouOptimalLAIModel`, crops with the MODIS climatological LAI and the crop fraction of
+the CLM5 surface data (`Canopy.CroplandLAI`). Pass `land_use = nothing` for no land use.
+The land use only sets the default soil and biomass models: a `soil`, `canopy` or
+`biomass` passed in is used as is, so a soil has irrigation only if built with an
+`irrigation`, and an optimal LAI model passed as `biomass` has crops only if built with a
+`cropland`.
+
 See also the constructor `LandModel{FT}(forcing, LAI, toml_dict, domain, Δt; ...)` for
 the version that uses prescribed LAI from a `TimeVaryingInput`.
 
@@ -409,12 +440,17 @@ function LandModel{FT}(
     },
     Δt;
     prognostic_land_components = (:canopy, :snow, :soil),
+    land_use = LandUse(
+        Domains.obtain_surface_domain(domain).space.surface,
+        toml_dict,
+    ),
     soil = Soil.EnergyHydrology{FT}(
         domain,
         forcing,
         toml_dict;
         prognostic_land_components,
         additional_sources = (ClimaLand.RootExtraction{FT}(),),
+        irrigation = land_use_irrigation(land_use),
     ),
     biomass = nothing,
     canopy = Canopy.CanopyModel{FT}(
@@ -438,7 +474,11 @@ function LandModel{FT}(
         biomass = isnothing(biomass) ?
                   Canopy.ZhouOptimalLAIModel{FT}(
             Domains.obtain_surface_domain(domain),
-            toml_dict,
+            toml_dict;
+            cropland = land_use_cropland(
+                land_use,
+                Domains.obtain_surface_domain(domain).space.surface,
+            ),
         ) : biomass,
         hydraulics = Canopy.SteadyStateModel{FT}(),
     ),
@@ -692,6 +732,13 @@ function make_update_boundary_fluxes(
         # The canopy turbulent fluxes come first: the ground skin solves in
         # lsm_radiant_energy_fluxes! read the canopy-air state they produce
         Canopy.canopy_turbulent_fluxes!(p, land.canopy, Y, t)
+        # Demand irrigation needs the transpiration; the soil fluxes below use it
+        update_irrigation!(
+            p,
+            land.soil.boundary_conditions.top.irrigation,
+            t,
+            land.soil.parameters.earth_param_set,
+        )
 
         # update root extraction
         # For steady state plant hydraulics, this requires transpiration to be computed first, above
@@ -1013,9 +1060,17 @@ function make_exp_tendency(land::LandModel)
             lai_contribution = p.scratch3
             @. lai_contribution =
                 lai_tendency * Y.canopy.hydraulics.ϑ_l * effective_height
+            irrigation = something(
+                ground_irrigation(
+                    p,
+                    land.soil.boundary_conditions.top.irrigation,
+                ),
+                FT(0),
+            )
             @. dY.∫F_vol_liq_water_dt = -(
                 p.drivers.P_snow +
                 p.drivers.P_liq +
+                irrigation +
                 runoff +
                 p.snow.turbulent_fluxes.vapor_flux *
                 p.snow.snow_cover_fraction +
@@ -1038,6 +1093,13 @@ function make_exp_tendency(land::LandModel)
                 p,
                 land.snow.parameters.earth_param_set,
             )
+            e_flux_irrigation = @. lazy(
+                irrigation_energy_flux(
+                    irrigation,
+                    p.drivers.T,
+                    land.soil.parameters.earth_param_set,
+                ),
+            )
             bc = land.soil.boundary_conditions.top
             liquid_influx = Soil.compute_liquid_influx(
                 p,
@@ -1054,7 +1116,8 @@ function make_exp_tendency(land::LandModel)
                 ) *
                 (
                     e_flux_falling_rain * p.bare_soil_fraction +
-                    p.snow.energy_runoff * p.snow.snow_cover_fraction
+                    p.snow.energy_runoff * p.snow.snow_cover_fraction +
+                    e_flux_irrigation
                 ),
             )
             energy_subsurface_runoff =
@@ -1062,6 +1125,7 @@ function make_exp_tendency(land::LandModel)
             @. dY.∫F_vol_e_dt = -(
                 e_flux_falling_snow +
                 e_flux_falling_rain +
+                e_flux_irrigation +
                 runoff_energy_flux +
                 (
                     p.snow.turbulent_fluxes.lhf +
@@ -1234,8 +1298,8 @@ end
             },
     )
 
-Returns the liquid water volume flux at the surface of the soil; uses
-the same method as the soil+snow integrated model.
+Returns the liquid water volume flux at the surface of the soil: that of the soil+snow
+integrated model, plus the irrigation of the soil (`ground_irrigation`).
 """
 function Soil.compute_liquid_influx(
     p,
@@ -1247,7 +1311,11 @@ function Soil.compute_liquid_influx(
         Val{(:canopy, :lake, :snow, :soil)},
     },
 )
-    Soil.compute_liquid_influx(p, model, Val((:snow, :soil)))
+    return add_irrigation_influx(
+        Soil.compute_liquid_influx(p, model, Val((:snow, :soil))),
+        model.boundary_conditions.top.irrigation,
+        p,
+    )
 end
 
 """
@@ -1255,7 +1323,8 @@ end
 
 The water input of the moist growing season of `ZhouOptimalLAIModel` in a land model
 with snow: the liquid water input of the soil, rain on snow-free ground and the water
-leaving the snowpack.
+leaving the snowpack, without the irrigation, which waters crops rather than the
+natural vegetation.
 """
 Canopy.ground_water_input(
     p,
@@ -1286,7 +1355,7 @@ Canopy.ground_water_input(
 
 Computes the energy associated with infiltration of
 liquid water into the soil; uses the same method as
-the soil+snow integrated model.
+the soil+snow integrated model, plus the energy of the irrigation that infiltrates.
 """
 function Soil.compute_infiltration_energy_flux(
     p,
@@ -1303,15 +1372,21 @@ function Soil.compute_infiltration_energy_flux(
     Y,
     t,
 )
-    Soil.compute_infiltration_energy_flux(
+    return add_irrigation_infiltration_energy(
+        Soil.compute_infiltration_energy_flux(
+            p,
+            runoff,
+            atmos,
+            Val((:snow, :soil)),
+            liquid_influx,
+            model,
+            Y,
+            t,
+        ),
+        model.boundary_conditions.top.irrigation,
         p,
-        runoff,
-        atmos,
-        Val((:snow, :soil)),
         liquid_influx,
-        model,
-        Y,
-        t,
+        model.parameters.earth_param_set,
     )
 end
 

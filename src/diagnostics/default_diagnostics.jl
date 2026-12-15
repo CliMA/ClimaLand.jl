@@ -491,6 +491,14 @@ function add_diagnostics!(
     append!(diagnostics, ["cveg"])
     return nothing
 end
+function add_diagnostics!(
+    diagnostics,
+    model::LandModel,
+    subcomponent::ClimaLand.AbstractIrrigationModel,
+)
+    append!(diagnostics, ["irr"])
+    return nothing
+end
 # The litter reaches the soil through `p.soil_litter_input`, a variable of the
 # integrated model that a standalone canopy does not have
 function add_diagnostics!(
@@ -680,6 +688,12 @@ function get_possible_diagnostics(model::LandModel)
     )
     # Add conditional diagnostics based on biomass model type
     add_diagnostics!(component_diagnostics, model, model.canopy.biomass)
+    # Add conditional diagnostics based on irrigation
+    add_diagnostics!(
+        component_diagnostics,
+        model,
+        model.soil.boundary_conditions.top.irrigation,
+    )
 
     additional_diagnostics = [
         "swa",
@@ -773,6 +787,11 @@ function get_short_diagnostics(model::LandModel)
         component_diagnostics,
         model.soil,
         model.soil.boundary_conditions.top.runoff,
+    )
+    add_diagnostics!(
+        component_diagnostics,
+        model,
+        model.soil.boundary_conditions.top.irrigation,
     )
 
     return unique!(append!(component_diagnostics, additional_diagnostics))

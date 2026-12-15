@@ -608,7 +608,8 @@ end
         A <: AbstractAtmosphericDrivers,
         B <: AbstractRadiativeDrivers,
         R <: AbstractRunoffModel,
-        C::Tuple
+        C::Tuple,
+        I,
     } <: AbstractEnergyHydrologyBC
 
 A concrete type of soil boundary condition for use at the top
@@ -635,6 +636,10 @@ indicating the prognostic land components present, as these affect how the bound
 conditions are computed. The default is
 a tuple containing only (:soil,), indicating a standalone soil run.
 
+In a `LandModel`, the irrigation `irrigation` (a `ClimaLand.AbstractIrrigationModel`)
+reaches the soil surface like rain; the default, `nothing`, is no irrigation, and
+other models do not support it.
+
 For more information on the allowed values, please see
 the [documentation](https://clima.github.io/ClimaLand.jl/dev/generated/integrated/handling_soil_fluxes)
 $(DocStringExtensions.FIELDS)
@@ -644,6 +649,7 @@ struct AtmosDrivenFluxBC{
     B <: AbstractRadiativeDrivers,
     R <: AbstractRunoffModel,
     C <: Tuple,
+    I,
 } <: AbstractEnergyHydrologyBC
     "The atmospheric conditions driving the model"
     atmos::A
@@ -653,6 +659,8 @@ struct AtmosDrivenFluxBC{
     runoff::R
     "Prognostic land components present"
     prognostic_land_components::C
+    "The irrigation of a `LandModel`, or `nothing` (the default)"
+    irrigation::I
 end
 
 function AtmosDrivenFluxBC(
@@ -660,8 +668,16 @@ function AtmosDrivenFluxBC(
     radiation,
     runoff;
     prognostic_land_components = (:soil,),
+    irrigation = nothing,
 )
-    args = (atmos, radiation, runoff, prognostic_land_components)
+    # The components of a `LandModel`, the only model that applies irrigation
+    isnothing(irrigation) ||
+        (
+            :canopy in prognostic_land_components &&
+            :snow in prognostic_land_components
+        ) ||
+        error("Only a `LandModel` supports irrigation")
+    args = (atmos, radiation, runoff, prognostic_land_components, irrigation)
     return AtmosDrivenFluxBC{typeof.(args)...}(args...)
 end
 
@@ -670,13 +686,23 @@ function AtmosDrivenFluxBC(
     radiation;
     runoff = NoRunoff(),
     prognostic_land_components = (:soil,),
+    irrigation = nothing,
 )
     if typeof(runoff) <: NoRunoff
         @info("Warning: No runoff model was provided; zero runoff generated.")
     end
-    args = (atmos, radiation, runoff, prognostic_land_components)
-    return AtmosDrivenFluxBC{typeof.(args)...}(args...)
+    return AtmosDrivenFluxBC(
+        atmos,
+        radiation,
+        runoff;
+        prognostic_land_components,
+        irrigation,
+    )
 end
+
+# The irrigation of a `LandModel`, set in `p.soil.irrigation`
+irrigation_vars(::Nothing) = ()
+irrigation_vars(irrigation) = (:irrigation,)
 
 # Special methods for EnergyHydrology BC
 """
@@ -729,7 +755,8 @@ These variables are updated in place in `soil_boundary_fluxes!` or, in
 integrated models with a canopy, `lsm_radiant_energy_fluxes!`. The turbulent
 fluxes are stored with the soil skin temperature `T_sfc` at which they are
 evaluated, both from the same solve of the surface energy balance (see
-`update_soil_surface_temperature!`).
+`update_soil_surface_temperature!`). With irrigation, it also adds the
+`irrigation`, which the `LandModel` sets (`update_irrigation!`).
 """
 boundary_vars(bc::AtmosDrivenFluxBC, ::ClimaLand.TopBoundary) = (
     :turbulent_fluxes,
@@ -742,6 +769,7 @@ boundary_vars(bc::AtmosDrivenFluxBC, ::ClimaLand.TopBoundary) = (
     :NIR_albedo,
     :sub_sfc_scratch,
     Runoff.runoff_vars(bc.runoff)...,
+    irrigation_vars(bc.irrigation)...,
 )
 
 """
@@ -763,6 +791,7 @@ boundary_var_domain_names(bc::AtmosDrivenFluxBC, ::ClimaLand.TopBoundary) = (
     :surface,
     :subsurface,
     Runoff.runoff_var_domain_names(bc.runoff)...,
+    map(_ -> :surface, irrigation_vars(bc.irrigation))...,
 )
 """
     boundary_var_types(
@@ -789,6 +818,7 @@ boundary_var_types(
     FT,
     FT,
     Runoff.runoff_var_types(bc.runoff, FT)...,
+    map(_ -> FT, irrigation_vars(bc.irrigation))...,
 )
 
 """
@@ -827,6 +857,7 @@ boundary_var_types(
     FT,
     FT,
     Runoff.runoff_var_types(bc.runoff, FT)...,
+    map(_ -> FT, irrigation_vars(bc.irrigation))...,
 )
 
 """

@@ -282,6 +282,20 @@ git-tree-sha1 = "e65017b77172d6713a8908b96665b9de78c0a5e9"
     sha256 = "369933d75decedf6d3e6ee4fef7924b890916bc6f2cc92c4d91cfd5cdcb4c2fe"
     url = "https://caltech.box.com/shared/static/lc0oz6d7dxzv4ixoo1kuqrpd4pnekerp.gz"
 
+[huang2018_irrigation_water_use]
+git-tree-sha1 = "9059c14ea1627c51eda853011ab0bc0968503e30"
+
+    [[huang2018_irrigation_water_use.download]]
+    sha256 = "ace573354ec1646cd1dcb75998ce2f9243f6cfe8267f14038ed317dbfea7fe85"
+    url = "https://caltech.box.com/shared/static/wz927sig947pxunyoc8aiofdfrr6ayap.gz"
+
+[clm_irrigated_fraction]
+git-tree-sha1 = "23dfb5a5b39cc04a2b1b59f67efdb0817299a0c7"
+
+    [[clm_irrigated_fraction.download]]
+    sha256 = "36d403e4c2b8af8f5373d7b15b3a78a279ef9ed52902581fe081d533bb9d4226"
+    url = "https://caltech.box.com/shared/static/ky4wy6p79s4xdofqpkyakrygsk3eokso.gz"
+
 [neural_snow]
 git-tree-sha1 = "9977a4f9cd33b21340f13c9eb4fcd13ad96ad5ee"
 
