@@ -227,7 +227,8 @@ struct CoupledRadiativeFluxes{FT, F <: Union{Function, Nothing}, T} <:
     cosθs::F
     "Start date - the datetime corresponding to t=0 for the simulation"
     start_date::T
-    "Whether the coupler supplies `SW_d_vis` and `SW_d_nir` downwelling fluxes"
+    """Whether the coupler supplies the `SW_d_vis` and `SW_d_nir` downwelling fluxes
+    in addition to `SW_d`, with `SW_d_vis + SW_d_nir = SW_d`"""
     spectral_sw::Bool
     function CoupledRadiativeFluxes{FT, F, T}(
         cosθs::F,
@@ -1663,6 +1664,10 @@ end
 Create and return a `NamedTuple` for the `CoupledRadiativeFluxes` driver with
 `SW_d`, `LW_d`, `cosθs`, and `frac_diff`, plus `SW_d_vis` and `SW_d_nir` when
 `r.spectral_sw` is `true`.
+
+The canopy radiative transfer reads the two bands; snow, soil, the effective
+surface albedo, and the diagnostics read the broadband `SW_d`, which the coupler
+sets to `SW_d_vis + SW_d_nir`.
 """
 function initialize_drivers(r::CoupledRadiativeFluxes{FT}, coords) where {FT}
     keys =
