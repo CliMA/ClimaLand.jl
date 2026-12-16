@@ -2,6 +2,8 @@ ClimaLand.jl Release Notes
 ========================
 main
 ----
+- ![][badge-🔥behavioralΔ] Add perched water table; change runoff parameters; start from fresh set of spun up IC
+  PR [#2009](https://github.com/CliMA/ClimaLand.jl/pull/2009)
 - ![][badge-🔥behavioralΔ] `make_set_initial_state_from_era5land` now sets the
   soil water content by matching the matric potential of ERA5-Land `swvl`
   between the ERA5-Land (HTESSEL) retention curve and that of the soil model,
