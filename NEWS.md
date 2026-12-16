@@ -9,6 +9,24 @@ main
   the total flux reaching the ground, and `leaf_fAPAR` takes the radiative
   transfer model as a second argument.
   PR [#2012](https://github.com/CliMA/ClimaLand.jl/pull/2012)
+- ![][badge-✨feature] Land use, on by default in the default `LandModel` constructors
+  (keyword `land_use`, `nothing` to turn it off). The irrigation, held by the top boundary
+  condition of the soil (`irrigation`), reaches the soil surface like rain, except on
+  lakes, and, like precipitation, is negative into the land (new diagnostic `irr`). By
+  default it is `DemandIrrigation`: 1.5 times the transpiration that the irrigated crops
+  lack to be unstressed, set every step from the state of the land model, and none when the
+  air is below freezing, with the irrigated fraction of the CLM5 surface data for the year
+  2000 (new artifact `clm_irrigated_fraction`; new parameters `irrigation_demand_scale` and
+  `irrigation_min_moisture_stress`). `prescribed_irrigation_huang2018`
+  gives instead a `PrescribedIrrigation`, the monthly climatology over 2001–2010 of the
+  irrigation water consumption (the part of the withdrawal that evaporates) of Huang et
+  al. (2018), from the new artifact `huang2018_irrigation_water_use`. With the optimal LAI
+  model, the cropland of the CLM5 surface data for the year 2000 has the MODIS
+  climatological LAI (`Canopy.CroplandLAI`), weighted with the optimal LAI by the crop
+  fraction; an optimal LAI model passed as `biomass` has crops only if built with a
+  `cropland`.
+  Issue [#2002](https://github.com/CliMA/ClimaLand.jl/issues/2002),
+  PR [#2004](https://github.com/CliMA/ClimaLand.jl/pull/2004)
 
 v1.17.2
 ----

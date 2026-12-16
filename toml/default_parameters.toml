@@ -1168,3 +1168,16 @@ value = 7.83e-7
 type = "float"
 description = "Reference leaf-level dark respiration rate (mol CO2 m-2 s-1) for the LAI-independent root and stem maintenance respiration."
 tag = "AutotrophicRespirationParameters"
+
+# Demand irrigation
+["irrigation_demand_scale"]
+value = 1.5
+type = "float"
+description = "Irrigation per unit of the transpiration that the irrigated crops lack to be unstressed (unitless): more than one makes up for the water that evaporates from the soil of the whole cell."
+tag = "DemandIrrigation"
+
+["irrigation_min_moisture_stress"]
+value = 0.01
+type = "float"
+description = "Smallest soil moisture stress factor used to infer the unstressed transpiration of the irrigated crops, which the stress factor divides (unitless)."
+tag = "DemandIrrigation"

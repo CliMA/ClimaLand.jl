@@ -217,6 +217,7 @@ using .Biogeochemistry
                          additional_sources = (),
                          bottom_bc =
                              WaterHeatBC(; water = WaterFluxBC((p, t) -> 0.0), heat = HeatFluxBC((p, t) -> 0.0)),
+                         irrigation = nothing,
                          ) where {FT <: AbstractFloat}
 
 Creates a EnergyHydrology model with the given float type `FT`, `domain`,
@@ -256,6 +257,9 @@ by kwarg; otherwise the default values are used.
 
 This sets the bottom boundary conditions to be no flux by default, but these can be changed using the 
 `bottom_bc` kwarg.
+
+In a `LandModel`, `irrigation` (a `ClimaLand.AbstractIrrigationModel`) reaches the soil
+surface like rain; the default, `nothing`, is no irrigation.
 """
 function EnergyHydrology{FT}(
     domain,
@@ -286,6 +290,7 @@ function EnergyHydrology{FT}(
         water = WaterFluxBC((p, t) -> 0.0),
         heat = HeatFluxBC((p, t) -> 0.0),
     ),
+    irrigation = nothing,
 ) where {FT <: AbstractFloat}
     # TODO: Move runoff scalar parameters to ClimaParams, possibly use types in retention, composition,
     #  roughness, and emissivity.
@@ -294,6 +299,7 @@ function EnergyHydrology{FT}(
         forcing.radiation,
         runoff;
         prognostic_land_components,
+        irrigation,
     )
     boundary_conditions = (; top = top_bc, bottom = bottom_bc)
     # sublimation and subsurface runoff are added automatically
