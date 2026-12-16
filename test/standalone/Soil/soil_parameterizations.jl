@@ -71,7 +71,7 @@ for FT in (Float32, Float64)
         @test α == FT(0.24)
         @test β == FT(18.3)
         @test γ == FT(2.64e-2)
-        @test Ω == FT(7)
+        @test Ω == FT(3)
         @test γT_ref == FT(288)
         # Test derived parameters
         κ_solid_soil =
@@ -178,7 +178,7 @@ for FT in (Float32, Float64)
               ((FT(0.053) * FT(κ_solid_soil) - κ_air) * FT(ρb) + κ_air * ρp) /
               (ρp - (FT(1.0) - FT(0.053)) * ρb)
         # Impedance factor
-        @test impedance_factor(FT(1.0), parameters.Ω) ≈ 1e-7
+        @test impedance_factor(FT(1.0), parameters.Ω) ≈ 1e-3
 
         # Viscosity Factor
         T = FT.([278.0, 288.0, 298.0])

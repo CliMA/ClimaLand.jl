@@ -5,7 +5,31 @@ import Dates
 import ClimaUtilities.ClimaArtifacts: @clima_artifact
 
 import LazyArtifacts
+"""
+     spunup_ic_path(; context = nothing)
 
+Returns the path to the spun-up land initial conditions created with zero
+flux at the bottom of the soil domain, which extends 15 m in vertical
+extent; these boundary conditions allow for a water table to form.
+
+These initial conditions were generated	using the ROSETTA van
+Genuchten retention curve parameters, and are not consistent with the
+default	Gupta et al. parameters.
+
+This was spunup allowing for the water table to form on top
+of the frozen soil.
+
+This file contains the following variables:
+- soil ϑ_l
+- soil θ_i
+- soil ρe_int
+- leaf water potential
+- snow water equivalent
+"""
+function spunup_ic_path(; context = nothing)
+    dir = @clima_artifact("frost_table_ic", context)
+    return joinpath(dir, "spunup_ic.nc")
+end
 
 """
      rosetta_spunup_ic_path(; context = nothing)

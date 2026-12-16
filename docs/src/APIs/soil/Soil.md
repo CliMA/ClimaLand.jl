@@ -23,6 +23,7 @@ ClimaLand.Soil.RichardsModel{FT}(
         f_over = FT(3.28), # extract from EPS
         R_sb = FT(1.484e-4 / 1000),# extract from EPS
         f_max = topmodel_fmax(domain.space.surface, FT),
+	impedance_cutoff = FT(0.01),
     ),
     retention_parameters = soil_vangenuchten_parameters(
         domain.space.subsurface,

@@ -417,7 +417,7 @@ measure_allocations() =
         (; θ_r, ν, ρc_ds) = land.soil.parameters
 
         @test all(
-            abs.(parent(Y.soil.ϑ_l .- (θ_r .+ (ν .- θ_r) ./ 2)))[
+            abs.(parent(Y.soil.ϑ_l .- (θ_r .+ (ν .- θ_r) .* FT(0.95))))[
                 :,
                 1,
                 1,
