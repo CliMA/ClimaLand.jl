@@ -107,7 +107,9 @@ function InlandWater.lake_boundary_fluxes!(
 
     earth_param_set = model.parameters.earth_param_set
     @. p.lake.runoff = -(
-        p.drivers.P_liq + p.drivers.P_snow + p.lake.turbulent_fluxes.vapor_flux
+        p.ground_liquid_precipitation +
+        p.drivers.P_snow +
+        p.lake.turbulent_fluxes.vapor_flux
     )
     # p.lake.runoff is already area-weighted by lake fraction, so the runoff
     # energy flux should use it directly.
@@ -119,6 +121,21 @@ function InlandWater.lake_boundary_fluxes!(
     )
     return nothing
 end
+
+"""
+    lake_rain_energy_flux(prognostic_land_components, atmos, p, earth_param_set)
+
+The energy flux of the rain below the canopy on the lake of a land model.
+"""
+InlandWater.lake_rain_energy_flux(
+    prognostic_land_components::Union{
+        Val{(:canopy, :lake, :snow, :soil, :soilco2)},
+        Val{(:canopy, :lake, :snow, :soil)},
+    },
+    atmos,
+    p,
+    earth_param_set,
+) = ground_rain_energy_flux(p, earth_param_set)
 
 """
     bare_soil_fraction(p, snow, lake::SlabLakeModel)

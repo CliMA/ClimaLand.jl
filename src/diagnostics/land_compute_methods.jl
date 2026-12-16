@@ -226,15 +226,53 @@ function compute_canopy_transpiration!(
     land_model::Union{CanopyModel, SoilCanopyModel, LandModel},
 )
     canopy = get_canopy(land_model)
+    transpiration = canopy_transpiration(p, canopy.interception)
     # Convert to a mass flux by multiplying by the density of liquid
     # water
     if isnothing(out)
         out = zeros(canopy.domain.space.surface) # Allocates
         fill!(field_values(out), NaN) # fill with NaNs, even over the ocean
-        @. out = p.canopy.turbulent_fluxes.vapor_flux * 1000
+        @. out = transpiration * 1000
         return out
     else
-        @. out = p.canopy.turbulent_fluxes.vapor_flux * 1000
+        @. out = transpiration * 1000
+    end
+end
+
+# The evaporation of intercepted water and the stored water, as mass per unit ground area
+@with_error function compute_canopy_evaporation!(
+    out,
+    Y,
+    p,
+    t,
+    land_model::Union{CanopyModel, SoilCanopyModel, LandModel},
+)
+    canopy = get_canopy(land_model)
+    if isnothing(out)
+        out = zeros(canopy.domain.space.surface) # Allocates
+        fill!(field_values(out), NaN) # fill with NaNs, even over the ocean
+        @. out = p.canopy.interception.evaporation * 1000
+        return out
+    else
+        @. out = p.canopy.interception.evaporation * 1000
+    end
+end
+
+@with_error function compute_canopy_water!(
+    out,
+    Y,
+    p,
+    t,
+    land_model::Union{CanopyModel, SoilCanopyModel, LandModel},
+)
+    canopy = get_canopy(land_model)
+    if isnothing(out)
+        out = zeros(canopy.domain.space.surface) # Allocates
+        fill!(field_values(out), NaN) # fill with NaNs, even over the ocean
+        @. out = Y.canopy.interception.W * 1000
+        return out
+    else
+        @. out = Y.canopy.interception.W * 1000
     end
 end
 

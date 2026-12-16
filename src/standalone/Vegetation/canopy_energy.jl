@@ -140,6 +140,15 @@ function make_update_implicit_boundary_fluxes(
         # Compute transpiration, SHF, LHF
         ClimaLand.turbulent_fluxes!(canopy_tf, atmos, canopy, Y, p, t)
         zero_canopy_fluxes_without_plants!(canopy_tf, p)
+        update_flux_temperature_derivatives!(
+            canopy_tf,
+            canopy.interception,
+            canopy,
+            Y,
+            p,
+            t,
+        )
+        update_interception_evaporation!(p, Y, canopy.interception, canopy)
         # Update the canopy radiation
         canopy_radiant_energy_fluxes!(
             p,
@@ -172,6 +181,11 @@ function make_compute_imp_tendency(
         # area index on the LHF, as ac_canopy [J/m^2/K]
         # is per unit area plant.
 
+        e_flux_intercepted = interception_energy_flux(
+            p,
+            canopy.interception,
+            canopy.earth_param_set,
+        )
         # d(energy.T) = - net_energy_flux / specific_heat_capacity
         # An absent canopy (plants_present) has no plant area and stores no
         # heat; its temperature relaxes to the air temperature, so that a
@@ -183,7 +197,7 @@ function make_compute_imp_tendency(
                 p.canopy.radiative_transfer.SW_n +
                 p.canopy.turbulent_fluxes.shf +
                 p.canopy.turbulent_fluxes.lhf -
-                p.canopy.energy.fa_energy_roots
+                p.canopy.energy.fa_energy_roots - e_flux_intercepted
             ) /
             (ac_canopy * max(area_index.leaf + area_index.stem, eps(FT))),
             (p.drivers.T - Y.canopy.energy.T) / absent_canopy_relaxation_time,

@@ -2,6 +2,19 @@ ClimaLand.jl Release Notes
 ========================
 main
 ----
+- ![][badge-✨feature] Added rain interception by the canopy,
+  `Canopy.CanopyInterceptionModel` (keyword `interception` of the `CanopyModel` and
+  `LandModel` constructors; off by default, `NoCanopyInterception`): a store of the rain
+  caught by the leaves and stems, whose wet fraction evaporates without stomatal
+  resistance. The soil, snow, and lake receive the rain below the canopy
+  (`p.ground_liquid_precipitation`), the transpiration (`trans`, root extraction) excludes
+  the evaporation of the stored water (new diagnostics `cevap` and `cw`), and the water and
+  energy budgets include the store (new parameters
+  `canopy_interception_capacity_per_area_index`,
+  `canopy_interception_extinction_coefficient`, and
+  `canopy_interception_maximum_wet_fraction`, 0.05 as in CLM5). With interception, the
+  temperature derivatives of the canopy fluxes in the implicit step are finite
+  differences, which include the stability dependence of the aerodynamic conductance.
 - ![][badge-🔥behavioralΔ] Add perched water table; change runoff parameters; start from fresh set of spun up IC
   PR [#2009](https://github.com/CliMA/ClimaLand.jl/pull/2009)
 - ![][badge-🔥behavioralΔ] `make_set_initial_state_from_era5land` now sets the

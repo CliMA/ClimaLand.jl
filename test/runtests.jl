@@ -77,6 +77,7 @@ core_tests = Dict(
     "Big Leaf model tests" => @include("standalone/Vegetation/test_bigleaf_parameterizations.jl"),
 
     "Canopy helper function tests" => @include("standalone/Vegetation/test_canopy_helpers.jl"),
+    "Canopy interception tests" => @include("standalone/Vegetation/test_canopy_interception.jl"),
     "Two Stream model tests" => @include("standalone/Vegetation/test_two_stream.jl"),
     "Canopy integrated water and energy content" => @include("standalone/Vegetation/conservation.jl"),
     "Canopy prognostic carbon pools" => @include("standalone/Vegetation/test_prognostic_carbon.jl"),

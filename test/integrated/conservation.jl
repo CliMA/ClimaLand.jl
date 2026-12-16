@@ -546,3 +546,255 @@ end
         irrigation = irrigation(FT(5e-8)),
     )
 end
+
+@testset "LandModel with canopy interception" begin
+    # Local noon in July, when the canopy transpires
+    noon = DateTime(2008, 7, 1, 20)
+    atmos, radiation = ClimaLand.prescribed_forcing_era5(
+        noon,
+        noon + Second(450),
+        surface_space,
+        toml_dict,
+        FT;
+        use_lowres_forcing = true,
+        context,
+    )
+    forcing = (; atmos, radiation)
+    t0 = ITime(0, Second(1), noon)
+    tf = ITime(450, Second(1), noon)
+    Δt = FT(450)
+    LAI = TimeVaryingInput((t) -> 4.0)
+    land_model(interception) = LandModel{FT}(
+        forcing,
+        LAI,
+        toml_dict,
+        domain,
+        Δt;
+        land_use = nothing,
+        interception,
+        conservation = true,
+    )
+    scalar(x) = Array(parent(x))[1]
+
+    # Steps of stop - start from the store W_0 and a canopy ΔT_0 warmer than the
+    # air, in constant rain P_liq (`nothing`: the forcing's), with max_iters
+    # Newton iterations; returns the state and cache after the last step, the
+    # canopy vapor flux of the cache updated at that state, and, per step, the
+    # canopy temperature, the transpiration, and the evaporation of the store
+    function step_land(
+        land;
+        W_0 = FT(0),
+        P_liq = FT(-1e-6),
+        ΔT_0 = nothing,
+        n_steps = 1,
+        max_iters = 3,
+        start = t0,
+        stop = tf,
+    )
+        Y, p, cds = initialize(land)
+        set_ic! =
+            ClimaLand.Simulations.make_set_initial_state_from_atmos_and_parameters(
+                land,
+            )
+        set_ic!(Y, p, start, land)
+        W_0 > 0 && (Y.canopy.interception.W .= W_0)
+        ClimaLand.make_set_initial_cache(land)(p, Y, start)
+        if !isnothing(ΔT_0)
+            Y.canopy.energy.T .= p.drivers.T .+ ΔT_0
+            ClimaLand.make_set_initial_cache(land)(p, Y, start)
+        end
+        # The drivers are not updated within a step
+        isnothing(P_liq) || (p.drivers.P_liq .= P_liq)
+        sfc_cache = p.scratch1 .* 0
+        ClimaLand.total_liq_water_vol_per_area!(
+            p.total_water,
+            land,
+            Y,
+            p,
+            start,
+            sfc_cache,
+        )
+        water_0 = copy(p.total_water)
+        energy_0 = copy(p.total_energy)
+        imp_tendency! = ClimaLand.make_compute_imp_tendency(land)
+        T_imp! = ClimaTimeSteppers.ODEFunction(
+            imp_tendency!;
+            jac_prototype = ClimaLand.initialize_jacobian(Y),
+            Wfact = ClimaLand.make_compute_jacobian(land),
+        )
+        CL_cache_imp! = ClimaLand.make_update_implicit_cache(land)
+        problem = ClimaTimeSteppers.ODEProblem(
+            ClimaTimeSteppers.ClimaODEFunction(
+                T_exp! = ClimaLand.make_exp_tendency(land),
+                T_imp! = T_imp!,
+                dss! = ClimaLand.dss!,
+                cache_imp! = (Y, p, t) -> CL_cache_imp!(p, Y, t),
+            ),
+            Y,
+            (start, start + n_steps * (stop - start)),
+            p,
+        )
+        timestepper = ClimaTimeSteppers.IMEXAlgorithm(
+            ClimaTimeSteppers.ARS111(),
+            ClimaTimeSteppers.NewtonsMethod(;
+                max_iters,
+                update_j = ClimaTimeSteppers.UpdateEvery(
+                    ClimaTimeSteppers.NewNewtonIteration,
+                ),
+            ),
+        )
+        integrator = ClimaTimeSteppers.init(
+            problem,
+            timestepper;
+            dt = stop - start,
+            adaptive = false,
+        )
+        T = FT[]
+        transpiration = FT[]
+        evaporation = FT[]
+        for _ in 1:n_steps
+            ClimaTimeSteppers.step!(integrator)
+            push!(T, scalar(integrator.u.canopy.energy.T))
+            push!(
+                transpiration,
+                scalar(
+                    Base.materialize(
+                        Canopy.canopy_transpiration(
+                            integrator.p,
+                            land.canopy.interception,
+                        ),
+                    ),
+                ),
+            )
+            push!(
+                evaporation,
+                land.canopy.interception isa Canopy.CanopyInterceptionModel ?
+                scalar(integrator.p.canopy.interception.evaporation) : FT(0),
+            )
+        end
+        Y = deepcopy(integrator.u)
+        p = deepcopy(integrator.p)
+        p_at_Y = deepcopy(p)
+        CL_cache_imp!(p_at_Y, Y, integrator.t)
+        ClimaLand.total_liq_water_vol_per_area!(
+            p.total_water,
+            land,
+            Y,
+            p,
+            t0,
+            sfc_cache,
+        )
+        ClimaLand.total_energy_per_area!(
+            p.total_energy,
+            land,
+            Y,
+            p,
+            t0,
+            sfc_cache,
+        )
+        return (;
+            Y,
+            p,
+            Δ_water = p.total_water .- water_0,
+            Δ_energy = p.total_energy .- energy_0,
+            vapor_flux_at_Y = scalar(p_at_Y.canopy.turbulent_fluxes.vapor_flux),
+            T,
+            transpiration,
+            evaporation,
+        )
+    end
+
+    interception = Canopy.CanopyInterceptionModel{FT}(toml_dict, Δt)
+    W_0 = FT(1e-4)
+    wet = step_land(land_model(interception); W_0)
+    dry = step_land(land_model(Canopy.NoCanopyInterception{FT}()))
+    (; p, Y) = wet
+    S = Canopy.interception_capacity(
+        interception.parameters.capacity_per_area_index,
+        scalar(p.canopy.biomass.area_index.leaf),
+        scalar(p.canopy.biomass.area_index.stem),
+    )
+
+    # The store fills, the wet plants evaporate, and less rain reaches the ground
+    @test W_0 < scalar(Y.canopy.interception.W) <= S
+    @test 0 < scalar(p.canopy.interception.f_wet) <= 1
+    @test scalar(p.canopy.interception.evaporation) > 0
+    @test scalar(p.ground_liquid_precipitation) > scalar(p.drivers.P_liq)
+    @test scalar(p.ground_liquid_precipitation) ≈
+          scalar(p.drivers.P_liq) + scalar(p.canopy.interception.intercepted) -
+          scalar(p.canopy.interception.drip)
+    @test only(wet.transpiration) < scalar(p.canopy.turbulent_fluxes.vapor_flux)
+    @test scalar(p.canopy.turbulent_fluxes.vapor_flux) >
+          scalar(dry.p.canopy.turbulent_fluxes.vapor_flux)
+    @test scalar(dry.p.ground_liquid_precipitation) ==
+          scalar(dry.p.drivers.P_liq)
+
+    # Ten steps of drizzle, 0.036 mm/h, in dry air: the store holds a trace of
+    # water, which wets the canopy only as long as it lasts
+    n_steps = 10
+    drizzle = step_land(land_model(interception); P_liq = FT(-1e-8), n_steps)
+    no_drizzle = step_land(
+        land_model(Canopy.NoCanopyInterception{FT}());
+        P_liq = FT(-1e-8),
+        n_steps,
+    )
+    @test all(drizzle.evaporation .> 0)
+    @test all(drizzle.evaporation .<= FT(1e-8))
+    @test all(drizzle.transpiration .<= no_drizzle.transpiration)
+    # The canopy temperature does not alternate from step to step
+    @test maximum(abs, diff(diff(drizzle.T[5:end]))) < FT(0.05)
+
+    # Heavy evening rain over the Amazon, on a canopy at the air temperature
+    # or warmed by the afternoon sun: the implicit step converges within the
+    # three Newton iterations of the simulations
+    amazon = ClimaLand.Domains.Column(;
+        zlim = FT.((-15, 0)),
+        nelements = 15,
+        longlat = FT.((-56, -0.1)),
+    )
+    evening = DateTime(2008, 3, 4, 21)
+    atmos, radiation = ClimaLand.prescribed_forcing_era5(
+        evening,
+        evening + Hour(3),
+        amazon.space.surface,
+        toml_dict,
+        FT;
+        use_lowres_forcing = true,
+        context,
+    )
+    rain_land = LandModel{FT}(
+        (; atmos, radiation),
+        TimeVaryingInput((t) -> 5.3),
+        toml_dict,
+        amazon,
+        FT(900);
+        interception = Canopy.CanopyInterceptionModel{FT}(toml_dict, 900),
+        conservation = true,
+    )
+    rain_runs = map(Iterators.product((0, 7), (3, 20))) do (ΔT_0, max_iters)
+        step_land(
+            rain_land;
+            P_liq = nothing,
+            ΔT_0 = FT(ΔT_0),
+            n_steps = 4,
+            max_iters,
+            start = ITime(0, Second(1), evening),
+            stop = ITime(900, Second(1), evening),
+        )
+    end
+    @test scalar(rain_runs[1].p.drivers.P_liq) < FT(-1e-7)
+    for (three, twenty) in zip(rain_runs[:, 1], rain_runs[:, 2])
+        @test isapprox(three.T, twenty.T; atol = FT(0.01))
+        @test isapprox(
+            scalar(three.p.canopy.turbulent_fluxes.vapor_flux),
+            three.vapor_flux_at_Y;
+            rtol = FT(0.01),
+        )
+    end
+
+    # The water and energy budgets close, with the store
+    for run in (wet, dry, drizzle, no_drizzle, rain_runs...)
+        @test scalar(run.Y.∫F_vol_liq_water_dt) ≈ scalar(run.Δ_water)
+        @test scalar(run.Y.∫F_vol_e_dt) ≈ scalar(run.Δ_energy)
+    end
+end

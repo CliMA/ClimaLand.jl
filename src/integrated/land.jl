@@ -178,6 +178,7 @@ end
             irrigation = land_use_irrigation(land_use),
         ),
         biomass = nothing,
+        interception = Canopy.NoCanopyInterception{FT}(),
         canopy = Canopy.CanopyModel{FT}(
             Domains.obtain_surface_domain(domain),
             (;
@@ -191,6 +192,7 @@ end
             soil_moisture_stress = Canopy.PiecewiseMoistureStressModel{FT}(domain, toml_dict; soil_params = (;ν = soil.parameters.ν, θ_r = soil.parameters.θ_r, hydrology_cm = soil.parameters.hydrology_cm)),
             biomass = isnothing(biomass) ? Canopy.PrescribedBiomassModel{FT}(Domains.obtain_surface_domain(domain), LAI, Canopy.modis_max_lai(Domains.obtain_surface_domain(domain).space.surface), toml_dict) : biomass,
             hydraulics = Canopy.SteadyStateModel{FT}(),
+            interception,
         ),
         soilco2 = :soilco2 in prognostic_land_components ?
                 Soil.Biogeochemistry.SoilCO2Model{FT}(
@@ -249,6 +251,10 @@ default soil receives at its surface like rain. The prescribed LAI already inclu
 crops. Pass `land_use = nothing` for no land use. A `soil` passed in is used as is, so it
 has irrigation only if built with an `irrigation`.
 
+The default canopy does not intercept rain; pass, e.g.,
+`interception = Canopy.CanopyInterceptionModel{FT}(toml_dict, Δt)` for a canopy that
+stores rain and evaporates it from its wet leaves and stems.
+
 Also by default the additional prognostic variables for tracking conservation are not added.
 """
 function LandModel{FT}(
@@ -275,6 +281,7 @@ function LandModel{FT}(
         irrigation = land_use_irrigation(land_use),
     ),
     biomass = nothing,
+    interception = Canopy.NoCanopyInterception{FT}(),
     canopy = Canopy.CanopyModel{FT}(
         Domains.obtain_surface_domain(domain),
         (;
@@ -304,6 +311,7 @@ function LandModel{FT}(
             toml_dict,
         ) : biomass,
         hydraulics = Canopy.SteadyStateModel{FT}(),
+        interception,
     ),
     soilco2 = :soilco2 in prognostic_land_components ?
               Soil.Biogeochemistry.SoilCO2Model{FT}(
@@ -364,6 +372,7 @@ end
             irrigation = land_use_irrigation(land_use),
         ),
         biomass = nothing,
+        interception = Canopy.NoCanopyInterception{FT}(),
         canopy = Canopy.CanopyModel{FT}(
             Domains.obtain_surface_domain(domain),
             (;
@@ -376,6 +385,7 @@ end
             soil_moisture_stress = Canopy.PiecewiseMoistureStressModel{FT}(domain, toml_dict; soil_params = (;ν = soil.parameters.ν, θ_r = soil.parameters.θ_r, hydrology_cm = soil.parameters.hydrology_cm)),
             biomass = isnothing(biomass) ? Canopy.ZhouOptimalLAIModel{FT}(Domains.obtain_surface_domain(domain), toml_dict; cropland = land_use_cropland(land_use, Domains.obtain_surface_domain(domain).space.surface)) : biomass,
             hydraulics = Canopy.SteadyStateModel{FT}(),
+            interception,
         ),
         soilco2 = :soilco2 in prognostic_land_components ?
                 Soil.Biogeochemistry.SoilCO2Model{FT}(
@@ -428,6 +438,10 @@ The land use only sets the default soil and biomass models: a `soil`, `canopy` o
 See also the constructor `LandModel{FT}(forcing, LAI, toml_dict, domain, Δt; ...)` for
 the version that uses prescribed LAI from a `TimeVaryingInput`.
 
+The default canopy does not intercept rain; pass, e.g.,
+`interception = Canopy.CanopyInterceptionModel{FT}(toml_dict, Δt)` for a canopy that
+stores rain and evaporates it from its wet leaves and stems.
+
 Also by default the additional prognostic variables for tracking conservation are not added.
 """
 function LandModel{FT}(
@@ -453,6 +467,7 @@ function LandModel{FT}(
         irrigation = land_use_irrigation(land_use),
     ),
     biomass = nothing,
+    interception = Canopy.NoCanopyInterception{FT}(),
     canopy = Canopy.CanopyModel{FT}(
         Domains.obtain_surface_domain(domain),
         (;
@@ -481,6 +496,7 @@ function LandModel{FT}(
             ),
         ) : biomass,
         hydraulics = Canopy.SteadyStateModel{FT}(),
+        interception,
     ),
     soilco2 = :soilco2 in prognostic_land_components ?
               Soil.Biogeochemistry.SoilCO2Model{FT}(
@@ -560,6 +576,7 @@ function lsm_aux_vars(m::LandModel)
         :bare_soil_fraction,
         :lake_fraction,
         :screen_level_sums,
+        :ground_liquid_precipitation,
     )
     base =
         has_root_dryness_norm(m.canopy) ? (base..., :root_dryness_norm) : base
@@ -604,6 +621,7 @@ function lsm_aux_types(m::LandModel{FT}) where {FT}
         FT,
         FT,
         NamedTuple{(:weighted, :total), Tuple{FT, FT}},
+        FT,
     )
     base = has_root_dryness_norm(m.canopy) ? (base..., FT) : base
     base = has_soil_litter_input(m.canopy.biomass) ? (base..., FT) : base
@@ -636,6 +654,7 @@ function lsm_aux_domain_names(m::LandModel)
         :surface,
         :surface,
         :subsurface,
+        :surface,
         :surface,
         :surface,
         :surface,
@@ -1106,6 +1125,8 @@ function make_exp_tendency(land::LandModel)
                 land.soil,
                 Val(bc.prognostic_land_components),
             )
+            e_flux_ground_rain =
+                ground_rain_energy_flux(p, land.soil.parameters.earth_param_set)
             runoff_energy_flux = @. lazy(
                 -1 *
                 (
@@ -1115,7 +1136,7 @@ function make_exp_tendency(land::LandModel)
                     )
                 ) *
                 (
-                    e_flux_falling_rain * p.bare_soil_fraction +
+                    e_flux_ground_rain * p.bare_soil_fraction +
                     p.snow.energy_runoff * p.snow.snow_cover_fraction +
                     e_flux_irrigation
                 ),
@@ -1298,8 +1319,9 @@ end
             },
     )
 
-Returns the liquid water volume flux at the surface of the soil: that of the soil+snow
-integrated model, plus the irrigation of the soil (`ground_irrigation`).
+Returns the liquid water volume flux at the surface of the soil: the water leaving the
+snowpack and the rain below the canopy on snow-free ground
+(`p.ground_liquid_precipitation`), plus the irrigation of the soil (`ground_irrigation`).
 """
 function Soil.compute_liquid_influx(
     p,
@@ -1311,12 +1333,27 @@ function Soil.compute_liquid_influx(
         Val{(:canopy, :lake, :snow, :soil)},
     },
 )
+    influx = @. lazy(
+        p.snow.water_runoff * p.snow.snow_cover_fraction +
+        p.bare_soil_fraction * p.ground_liquid_precipitation,
+    )
     return add_irrigation_influx(
-        Soil.compute_liquid_influx(p, model, Val((:snow, :soil))),
+        influx,
         model.boundary_conditions.top.irrigation,
         p,
     )
 end
+
+"""
+    ground_rain_energy_flux(p, earth_param_set)
+
+The energy flux (W m^-2, negative into the land) of the rain below the canopy,
+`p.ground_liquid_precipitation`, at the air temperature.
+"""
+ground_rain_energy_flux(p, earth_param_set) = @. lazy(
+    Soil.volumetric_internal_energy_liq(p.drivers.T, earth_param_set) *
+    p.ground_liquid_precipitation,
+)
 
 """
     Canopy.ground_water_input(p, prognostic_land_components)
@@ -1354,8 +1391,8 @@ Canopy.ground_water_input(
     )
 
 Computes the energy associated with infiltration of
-liquid water into the soil; uses the same method as
-the soil+snow integrated model, plus the energy of the irrigation that infiltrates.
+liquid water into the soil, as the soil+snow integrated model does, but with the rain
+below the canopy, plus the energy of the irrigation that infiltrates.
 """
 function Soil.compute_infiltration_energy_flux(
     p,
@@ -1372,17 +1409,19 @@ function Soil.compute_infiltration_energy_flux(
     Y,
     t,
 )
-    return add_irrigation_infiltration_energy(
-        Soil.compute_infiltration_energy_flux(
-            p,
-            runoff,
-            atmos,
-            Val((:snow, :soil)),
-            liquid_influx,
-            model,
-            Y,
-            t,
+    earth_param_set = model.parameters.earth_param_set
+    infiltration_fraction = @. lazy(
+        Soil.compute_infiltration_fraction(p.soil.infiltration, liquid_influx),
+    )
+    e_flux_ground_rain = ground_rain_energy_flux(p, earth_param_set)
+    infiltration_energy_flux = @. lazy(
+        infiltration_fraction * (
+            e_flux_ground_rain * p.bare_soil_fraction +
+            p.snow.energy_runoff * p.snow.snow_cover_fraction
         ),
+    )
+    return add_irrigation_infiltration_energy(
+        infiltration_energy_flux,
         model.boundary_conditions.top.irrigation,
         p,
         liquid_influx,
@@ -1408,9 +1447,8 @@ NVTX.@annotate function snow_boundary_fluxes!(
     #are instead set in the previous function call, in
     #lsm_radiant_energy_fluxes!().
 
-    # How does rain affect the below?
     P_snow = p.drivers.P_snow
-    P_liq = p.drivers.P_liq
+    P_liq = p.ground_liquid_precipitation
 
     @. p.snow.total_water_flux =
         P_snow * (1 - p.lake_fraction) +
@@ -1427,11 +1465,8 @@ NVTX.@annotate function snow_boundary_fluxes!(
         p,
         model.parameters.earth_param_set,
     )
-    e_flux_falling_rain = Snow.energy_flux_falling_rain(
-        bc.atmos,
-        p,
-        model.parameters.earth_param_set,
-    )
+    e_flux_falling_rain =
+        ground_rain_energy_flux(p, model.parameters.earth_param_set)
 
     # positive fluxes are TOWARDS atmos, but R_n positive if snow absorbs energy
     @. p.snow.total_energy_flux =
@@ -1600,6 +1635,9 @@ function make_update_aux(land::LandModel)
         update_ground_albedo_NIR!(p, Y, land.soil, land.snow, land.lake)
         # Update the canopy and soil co2
         update_canopy_aux!(p, Y, t)
+        # Rain below the canopy, for the snow, soil, and lake
+        p.ground_liquid_precipitation .=
+            Canopy.ground_liquid_precipitation(p, land.canopy.interception)
         update_soilco2_aux!(p, Y, t)
         if land.conservation
             sfc_cache = p.scratch1

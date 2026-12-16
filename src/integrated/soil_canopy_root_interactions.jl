@@ -132,9 +132,9 @@ function update_root_extraction!(
 )
     weight = root_water_weight(p, sms, land.canopy)
     # p.root_dryness_norm = ∫ weight dz, cached in update_hydraulics!
+    transpiration = Canopy.canopy_transpiration(p, land.canopy.interception)
     @. p.root_extraction =
-        weight * p.canopy.turbulent_fluxes.vapor_flux /
-        nonzero_norm(p.root_dryness_norm)
+        weight * transpiration / nonzero_norm(p.root_dryness_norm)
     @. p.root_energy_extraction =
         p.root_extraction * ClimaLand.Soil.volumetric_internal_energy_liq(
             p.soil.T,

@@ -917,6 +917,25 @@ type = "float"
 description = "Intercept of line relating leaf-level fluorescence to spectrometer-observed fluorescence as a function of Vcmax 25 (leaf level). Lee et al 2015."
 tag = "SIFParameters"
 
+# Canopy interception
+["canopy_interception_capacity_per_area_index"]
+value = 1.0e-4
+type = "float"
+description = "Water held by a saturated canopy per unit plant area index, LAI + SAI (m). 0.1 mm, as in BATS (Dickinson 1984) and Noah-MP."
+tag = "CanopyInterceptionModel"
+
+["canopy_interception_extinction_coefficient"]
+value = 0.5
+type = "float"
+description = "Extinction coefficient of the fraction of the rain that the canopy catches, 1 - exp(-k (LAI + SAI)) (unitless); a Beer-Lambert analogy with k = 0.5 for a spherical leaf angle distribution."
+tag = "CanopyInterceptionModel"
+
+["canopy_interception_maximum_wet_fraction"]
+value = 0.05
+type = "float"
+description = "Maximum wet fraction of the plant surfaces (unitless); 0.05 as in CLM5 (Lawrence et al. 2019). It keeps the vapor conductance of a wet canopy near that of a dry one, which the implicit canopy energy solve needs to converge in rain."
+tag = "CanopyInterceptionModel"
+
 # Canopy roughness
 ["canopy_z_0min"]
 value = 0.0257

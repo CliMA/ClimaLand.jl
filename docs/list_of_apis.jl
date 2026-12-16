@@ -17,6 +17,7 @@ apis = [
         "Photosynthesis" => "APIs/canopy/Photosynthesis.md",
         "Radiative Transfer" => "APIs/canopy/RadiativeTransfer.md",
         "Energy" => "APIs/canopy/CanopyEnergy.md",
+        "Interception" => "APIs/canopy/Interception.md",
         "Stomatal Conductance" => "APIs/canopy/StomatalConductance.md",
         "Autotrophic Respiration" => "APIs/canopy/AutotrophicRespiration.md",
     ],

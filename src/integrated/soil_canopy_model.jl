@@ -229,6 +229,7 @@ function lsm_aux_vars(m::SoilCanopyModel)
         :scratch1,
         :scratch2,
         :screen_level_sums,
+        :ground_liquid_precipitation,
     )
     base =
         has_root_dryness_norm(m.canopy) ? (base..., :root_dryness_norm) : base
@@ -254,6 +255,7 @@ function lsm_aux_types(m::SoilCanopyModel{FT}) where {FT}
         FT,
         FT,
         NamedTuple{(:weighted, :total), Tuple{FT, FT}},
+        FT,
     )
     base = has_root_dryness_norm(m.canopy) ? (base..., FT) : base
     return has_soil_litter_input(m.canopy.biomass) ? (base..., FT) : base
@@ -269,6 +271,7 @@ function lsm_aux_domain_names(m::SoilCanopyModel)
     base = (
         :subsurface,
         :subsurface,
+        :surface,
         :surface,
         :surface,
         :surface,
@@ -312,6 +315,8 @@ function make_update_boundary_fluxes(
     update_soil_bf! = make_update_boundary_fluxes(land.soil)
     update_soilco2_bf! = make_update_boundary_fluxes(land.soilco2)
     NVTX.@annotate function update_boundary_fluxes!(p, Y, t)
+        p.ground_liquid_precipitation .=
+            Canopy.ground_liquid_precipitation(p, land.canopy.interception)
         # The canopy turbulent fluxes come first: the soil skin solve in
         # lsm_radiant_energy_fluxes! reads the canopy-air state they produce
         Canopy.canopy_turbulent_fluxes!(p, land.canopy, Y, t)
@@ -621,14 +626,14 @@ end
 
 Returns the liquid water volume flux at the surface of the soil; in
  a model without snow as a prognostic variable, the influx is
-the liquid precipitation as a volume flux.
+the rain below the canopy, `p.ground_liquid_precipitation`, as a volume flux.
 """
 function Soil.compute_liquid_influx(
     p,
     model,
     prognostic_land_components::Val{(:canopy, :soil, :soilco2)},
 )
-    return p.drivers.P_liq
+    return p.ground_liquid_precipitation
 end
 
 function ClimaLand.Soil.sublimation_source(

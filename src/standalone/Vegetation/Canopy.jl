@@ -69,6 +69,7 @@ include("./radiation.jl")
 include("./solar_induced_fluorescence.jl")
 include("./pfts.jl")
 include("./canopy_energy.jl")
+include("./canopy_interception.jl")
 include("./canopy_parameterizations.jl")
 using Dates
 include("./autotrophic_respiration.jl")
@@ -789,6 +790,7 @@ treated differently.
 - `energy`: Energy balance model, a canopy component model
 - `sif`: SIF model, a canopy component model
 - `biomass`: Biomass parameterization, a canopy component model
+- `interception`: Rain interception by the canopy, a canopy component model
 - `boundary_conditions`: Boundary Conditions
 - `earth_param_set`: Shared parameters between component models
 - `domain`: Canopy model domain
@@ -804,6 +806,7 @@ mutable struct CanopyModel{
     EM,
     SIFM,
     BM,
+    IM,
     B,
     PSE,
     D,
@@ -817,6 +820,7 @@ mutable struct CanopyModel{
     const energy::EM
     const sif::SIFM
     const biomass::BM
+    const interception::IM
     const boundary_conditions::B
     const earth_param_set::PSE
     const domain::D
@@ -890,6 +894,9 @@ function CanopyModel{FT}(;
     sif::AbstractSIFModel{FT},
     energy = PrescribedCanopyTempModel{FT}(),
     biomass::AbstractBiomassModel{FT},
+    interception::AbstractCanopyInterceptionModel{FT} = NoCanopyInterception{
+        FT,
+    }(),
     boundary_conditions::B,
     earth_param_set::PSE,
     domain::Union{
@@ -916,6 +923,7 @@ function CanopyModel{FT}(;
         energy,
         sif,
         biomass,
+        interception,
         boundary_conditions,
         earth_param_set,
         domain,
@@ -996,6 +1004,7 @@ function CanopyModel{FT}(
         biomass.height,
     ),
     sif = Lee2015SIFModel{FT}(toml_dict),
+    interception = NoCanopyInterception{FT}(),
 ) where {FT}
     (; atmos, radiation, ground) = forcing
 
@@ -1039,6 +1048,7 @@ function CanopyModel{FT}(
         energy,
         sif,
         biomass,
+        interception,
         boundary_conditions,
         earth_param_set,
         domain,
@@ -1104,6 +1114,7 @@ function CanopyModel{FT}(
         biomass.height,
     ),
     sif = Lee2015SIFModel{FT}(toml_dict),
+    interception = NoCanopyInterception{FT}(),
 ) where {FT}
     (; atmos, radiation, ground) = forcing
 
@@ -1145,6 +1156,7 @@ function CanopyModel{FT}(
         energy,
         sif,
         biomass,
+        interception,
         boundary_conditions,
         earth_param_set,
         domain,
@@ -1180,6 +1192,7 @@ canopy_components(::CanopyModel) = (
     :sif,
     :soil_moisture_stress,
     :biomass,
+    :interception,
 )
 
 """
@@ -1383,6 +1396,9 @@ function ClimaLand.make_update_aux(canopy::CanopyModel)
         # This updates LAI; it must come first.
         update_plant_area_indices!(p, Y, t, canopy.biomass, canopy)
 
+        # Wet fraction, caught rain and drip; the fluxes use the wet fraction
+        update_interception!(p, Y, t, canopy.interception, canopy)
+
         # Update p.canopy.radiative_transfer.par, .nir, .ϵ, .par_d, .nir_d
         update_radiative_transfer!(p, Y, t, canopy.radiative_transfer, canopy)
 
@@ -1578,6 +1594,8 @@ function ClimaLand.total_liq_water_vol_per_area!(
         p,
         t,
     )
+    total_liq_water_vol_per_area!(surface_field, model.interception, Y)
+    return nothing
 end
 
 """

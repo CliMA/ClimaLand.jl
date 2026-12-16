@@ -247,6 +247,30 @@ function define_diagnostics!(land_model, possible_diags)
             compute_canopy_transpiration!(out, Y, p, t, land_model),
     )
 
+    # Evaporation of the rain intercepted by the canopy
+    conditional_add_diagnostic_variable!(
+        possible_diags;
+        short_name = "cevap",
+        long_name = "Canopy Evaporation",
+        standard_name = "canopy_evaporation",
+        units = "kg m^-2 s^-1",
+        comments = "The evaporation of the rain intercepted by the canopy, which is part of the canopy vapor flux but not of the transpiration (flux of water mass, kg of water per m^2 of ground per second).",
+        compute! = (out, Y, p, t) ->
+            compute_canopy_evaporation!(out, Y, p, t, land_model),
+    )
+
+    # Water stored on the canopy
+    conditional_add_diagnostic_variable!(
+        possible_diags;
+        short_name = "cw",
+        long_name = "Canopy Water",
+        standard_name = "canopy_water",
+        units = "kg m^-2",
+        comments = "The intercepted rain stored on the leaves and stems (kg of water per m^2 of ground).",
+        compute! = (out, Y, p, t) ->
+            compute_canopy_water!(out, Y, p, t, land_model),
+    )
+
     ### Canopy - Energy
 
     # Canopy latent heat flux

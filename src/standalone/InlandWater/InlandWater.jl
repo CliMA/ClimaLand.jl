@@ -458,6 +458,15 @@ end
 
 # ─── Tendency ─────────────────────────────────────────────────────────────────
 
+"""
+    lake_rain_energy_flux(prognostic_land_components, atmos, p, earth_param_set)
+
+The energy flux (W m^-2, negative into the lake) of the rain on the lake: that of
+the liquid precipitation, or of the rain below the canopy in integrated models.
+"""
+lake_rain_energy_flux(prognostic_land_components, atmos, p, earth_param_set) =
+    ClimaLand.energy_flux_falling_rain(atmos, p, earth_param_set)
+
 function ClimaLand.make_compute_exp_tendency(
     model::SlabLakeModel{FT},
 ) where {FT}
@@ -467,8 +476,12 @@ function ClimaLand.make_compute_exp_tendency(
         atmos = model.boundary_conditions.atmos
         e_flux_falling_snow =
             ClimaLand.energy_flux_falling_snow(atmos, p, earth_param_set)
-        e_flux_falling_rain =
-            ClimaLand.energy_flux_falling_rain(atmos, p, earth_param_set)
+        e_flux_falling_rain = lake_rain_energy_flux(
+            Val(model.boundary_conditions.prognostic_land_components),
+            atmos,
+            p,
+            earth_param_set,
+        )
 
         @. dY.lake.U = -(
             p.lake.R_n +

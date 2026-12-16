@@ -480,6 +480,14 @@ function add_diagnostics!(
     )
     return nothing
 end
+function add_diagnostics!(
+    diagnostics,
+    model::CanopyModel,
+    subcomponent::CanopyInterceptionModel,
+)
+    append!(diagnostics, ["cevap", "cw"])
+    return nothing
+end
 # The carbon pools keep the diagnostics of the LAI model they wrap, and report their
 # live carbon
 function add_diagnostics!(
@@ -600,6 +608,7 @@ function get_possible_diagnostics(model::CanopyModel)
     add_diagnostics!(diagnostics, model, model.boundary_conditions.atmos)
     # Add conditional diagnostics based on biomass model type
     add_diagnostics!(diagnostics, model, model.biomass)
+    add_diagnostics!(diagnostics, model, model.interception)
     return diagnostics
 end
 function get_possible_diagnostics(model::SnowModel)

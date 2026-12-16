@@ -34,7 +34,9 @@ import ..Canopy:
     canopy_temperature,
     PrescribedBiomassModel,
     ZhouOptimalLAIModel,
-    PrognosticCarbonModel
+    PrognosticCarbonModel,
+    CanopyInterceptionModel,
+    canopy_transpiration
 import ..Domains:
     top_center_to_surface,
     AbstractDomain,

@@ -170,10 +170,12 @@ end
     canopy_turbulent_fluxes!(p, canopy::CanopyModel, Y, t)
 
 Compute the canopy turbulent fluxes `p.canopy.turbulent_fluxes` (sensible and
-latent heat, transpiration, their temperature derivatives, and the canopy-air
+latent heat, vapor flux, their temperature derivatives, and the canopy-air
 state and similarity scales of the solve) with `ClimaLand.turbulent_fluxes!`,
-and zero them where plants are absent
-([`zero_canopy_fluxes_without_plants!`](@ref)); return `nothing`.
+zero them where plants are absent
+([`zero_canopy_fluxes_without_plants!`](@ref)), and split off the evaporation
+of the water stored on the canopy ([`update_interception_evaporation!`](@ref));
+return `nothing`.
 
 Called from [`canopy_boundary_fluxes!`](@ref) and, before the ground skin
 solves that read the canopy-air state, from the integrated models.
@@ -189,6 +191,7 @@ function canopy_turbulent_fluxes!(p, canopy::CanopyModel, Y, t)
         t,
     )
     zero_canopy_fluxes_without_plants!(p.canopy.turbulent_fluxes, p)
+    update_interception_evaporation!(p, Y, canopy.interception, canopy)
     return nothing
 end
 
@@ -384,6 +387,49 @@ series_conductance(g_1, g_2) =
     ifelse(iszero(g_1 + g_2), zero(g_1 + g_2), g_1 * g_2 / (g_1 + g_2))
 
 """
+    capped_canopy_vapor_conductance(g_stomata, Cd_ustar, area_index, f_wet, E_max, g_h, ρΔq)
+
+The canopy vapor conductance (m/s) of [`canopy_vapor_conductance`](@ref), with
+the dry path through the stomata, `g_stomata`, and the boundary layer of the
+leaves, `Cd_ustar LAI`, and the wet path through the boundary layer of the
+leaves and stems, `Cd_ustar (LAI + SAI)`, wet over the fraction `f_wet` capped
+by the water the store can evaporate, `E_max` (kg m-2 s-1), with
+[`capped_wet_fraction`](@ref).
+"""
+function capped_canopy_vapor_conductance(
+    g_stomata,
+    Cd_ustar,
+    area_index,
+    f_wet,
+    E_max,
+    g_h,
+    ρΔq,
+)
+    g_dry = series_conductance(g_stomata, Cd_ustar * area_index.leaf)
+    g_wet = Cd_ustar * (area_index.leaf + area_index.stem)
+    f = capped_wet_fraction(f_wet, E_max, g_dry, g_wet, g_h, ρΔq)
+    return canopy_vapor_conductance(g_dry, g_wet, f)
+end
+
+"""
+    air_density_of_drivers(model::CanopyModel, p)
+
+The density of the air at the height of the atmospheric drivers (kg m-3), as
+a lazy field.
+"""
+function air_density_of_drivers(model::CanopyModel, p)
+    thermo_params = LP.thermodynamic_parameters(get_earth_param_set(model))
+    return @. lazy(
+        Thermodynamics.air_density(
+            thermo_params,
+            p.drivers.T,
+            p.drivers.P,
+            p.drivers.q,
+        ),
+    )
+end
+
+"""
     ClimaLand.get_update_surface_humidity_function(model::CanopyModel, Y, p)
 
 a helper function which computes and returns the function which updates the guess 
@@ -396,9 +442,13 @@ function ClimaLand.get_update_surface_humidity_function(
 )
     sfp = model.boundary_conditions.turbulent_flux_parameterization
     Cd = sfp.Cd
-    LAI = p.canopy.biomass.area_index.leaf
+    area_index = p.canopy.biomass.area_index
     r_stomata_canopy = p.canopy.conductance.r_stomata_canopy
     q_canopy = component_specific_humidity(model, Y, p)
+    f_wet = wet_fraction(p, model.interception)
+    supply = wet_supply(p, model.interception)
+    ρ_air = air_density_of_drivers(model, p)
+    ρ_liq = LP.ρ_cloud_liq(get_earth_param_set(model))
     function update_q_vap_sfc_at_a_point(
         ζ,
         param_set,
@@ -410,13 +460,14 @@ function ClimaLand.get_update_surface_humidity_function(
         z_0m,
         z_0b,
         leaf_Cd,
-        LAI,
+        area_index_pt,
         r_stomata_canopy,
         q_canopy,
+        f_wet,
+        supply,
+        ρ_air,
+        ρ_liq,
     )
-        g_leaf = leaf_Cd * u_star * LAI
-        g_stomata = max(1 / r_stomata_canopy, zero(r_stomata_canopy))
-        g_land = series_conductance(g_stomata, g_leaf)
         g_h = SurfaceFluxes.heat_conductance(
             param_set,
             ζ,
@@ -426,8 +477,16 @@ function ClimaLand.get_update_surface_humidity_function(
             z_0b,
             scheme,
         )
-
         q_vap_int = SurfaceFluxes.interior_vapor_specific_humidity(inputs)
+        g_land = capped_canopy_vapor_conductance(
+            max(1 / r_stomata_canopy, zero(r_stomata_canopy)),
+            leaf_Cd * u_star,
+            area_index_pt,
+            f_wet,
+            ρ_liq * supply,
+            g_h,
+            ρ_air * (q_canopy - q_vap_int),
+        )
 
         # Solve for q_sfc analytically to satisfy balance of fluxes:
         # Flux_aero = ρ * g_h * (q_sfc - q_atm)
@@ -442,9 +501,21 @@ function ClimaLand.get_update_surface_humidity_function(
         return clamp(q_new, q_vap_int, max(q_canopy, q_vap_int))
     end
     # Closure
-    update_q_vap_sfc_field(Cd, LAI, r, qc) =
-        (args...) -> update_q_vap_sfc_at_a_point(args..., Cd, LAI, r, qc)
-    return @. lazy(update_q_vap_sfc_field(Cd, LAI, r_stomata_canopy, q_canopy))
+    update_q_vap_sfc_field(Cd, AI, r, qc, fw, sup, ρa, ρl) =
+        (args...) ->
+            update_q_vap_sfc_at_a_point(args..., Cd, AI, r, qc, fw, sup, ρa, ρl)
+    return @. lazy(
+        update_q_vap_sfc_field(
+            Cd,
+            area_index,
+            r_stomata_canopy,
+            q_canopy,
+            f_wet,
+            supply,
+            ρ_air,
+            ρ_liq,
+        ),
+    )
 end
 
 """
@@ -521,9 +592,13 @@ the atmospheric specific humidity.
 function ClimaLand.get_∂q_sfc∂T_function(model::CanopyModel, Y, p)
     sfp = model.boundary_conditions.turbulent_flux_parameterization
     Cd = sfp.Cd
-    LAI = p.canopy.biomass.area_index.leaf
+    area_index = p.canopy.biomass.area_index
     r_stomata_canopy = p.canopy.conductance.r_stomata_canopy
     q_air = p.drivers.q
+    f_wet = wet_fraction(p, model.interception)
+    supply = wet_supply(p, model.interception)
+    ρ_air = air_density_of_drivers(model, p)
+    ρ_liq = LP.ρ_cloud_liq(get_earth_param_set(model))
     function update_∂q_sfc∂T_at_a_point(
         u_star,
         g_h,
@@ -531,13 +606,23 @@ function ClimaLand.get_∂q_sfc∂T_function(model::CanopyModel, Y, p)
         T_sfc,
         earth_param_set,
         leaf_Cd,
-        LAI,
+        area_index_pt,
         r_stomata_canopy,
         q_air,
+        f_wet,
+        supply,
+        ρ_air,
+        ρ_liq,
     )
-        g_leaf = leaf_Cd * u_star * LAI
-        g_stomata = max(1 / r_stomata_canopy, zero(r_stomata_canopy))
-        g_land = series_conductance(g_stomata, g_leaf)
+        g_land = capped_canopy_vapor_conductance(
+            max(1 / r_stomata_canopy, zero(r_stomata_canopy)),
+            leaf_Cd * u_star,
+            area_index_pt,
+            f_wet,
+            ρ_liq * supply,
+            g_h,
+            ρ_air * (q_sat - q_air),
+        )
         ∂q_sfc∂q = (g_land / g_h) / (1 + g_land / g_h)
         ∂q_sfc∂T =
             ∂q_sfc∂q * ClimaLand.partial_q_sat_partial_T(
@@ -549,15 +634,30 @@ function ClimaLand.get_∂q_sfc∂T_function(model::CanopyModel, Y, p)
         return ifelse(q_sat > q_air, ∂q_sfc∂T, zero(∂q_sfc∂T))
     end
     # Closure
-    update_∂q_sfc∂T_field(LAI_val, r_val, leaf_Cd, q_air_val) =
+    update_∂q_sfc∂T_field(AI_val, r_val, leaf_Cd, q_air_val, fw, sup, ρa, ρl) =
         (args...) -> update_∂q_sfc∂T_at_a_point(
             args...,
             leaf_Cd,
-            LAI_val,
+            AI_val,
             r_val,
             q_air_val,
+            fw,
+            sup,
+            ρa,
+            ρl,
         )
-    return @. lazy(update_∂q_sfc∂T_field(LAI, r_stomata_canopy, Cd, q_air))
+    return @. lazy(
+        update_∂q_sfc∂T_field(
+            area_index,
+            r_stomata_canopy,
+            Cd,
+            q_air,
+            f_wet,
+            supply,
+            ρ_air,
+            ρ_liq,
+        ),
+    )
 end
 
 """

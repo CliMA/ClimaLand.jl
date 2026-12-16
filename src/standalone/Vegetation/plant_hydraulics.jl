@@ -409,7 +409,8 @@ The compute_exp_tendency! function must comply with a rhs function of ClimaTimeS
 
 Below, `fa_roots` denotes the root water flux per unit ground area
 (`water_flux * harmonic_mean(LAI, RAI)`), and the transpiration is
-`p.canopy.turbulent_fluxes.vapor_flux`, also per unit ground area. The tendency is
+`canopy_transpiration(p, canopy.interception)`, the canopy vapor flux less the
+evaporation of intercepted water, also per unit ground area. The tendency is
 
     ∂ϑ/∂t = (fa_roots - transpiration) / (LAI * dz)
 
@@ -427,9 +428,10 @@ function make_compute_exp_tendency(
         LAI = p.canopy.biomass.area_index.leaf
         fa_roots = p.canopy.hydraulics.fa_roots
         effective_height = hydraulic_height(p, Y, model, canopy)
+        transpiration = canopy_transpiration(p, canopy.interception)
         @. dY.canopy.hydraulics.ϑ_l =
             1 / max(LAI * effective_height, eps(FT)) *
-            (fa_roots - p.canopy.turbulent_fluxes.vapor_flux)
+            (fa_roots - transpiration)
     end
     return compute_exp_tendency!
 end
@@ -600,7 +602,7 @@ function root_water_flux_per_ground_area!(
     p::NamedTuple,
     t,
 ) where {FT}
-    fa .= p.canopy.turbulent_fluxes.vapor_flux
+    fa .= canopy_transpiration(p, canopy.interception)
 end
 
 hydraulic_height(p, Y, hydraulics::SteadyStateModel{FT}, canopy) where {FT} =
