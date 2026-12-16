@@ -1186,8 +1186,93 @@ function make_set_initial_state_from_file(
     return set_ic!
 end
 
+# ECMWF HTESSEL Class-2 (Medium) van Genuchten parameters (Balsamo et al., 2009,
+# Table 2), the retention curve of the ERA5-Land soil moisture `swvl`.
+const _HTESSEL_ALPHA = 3.14        # m⁻¹
+const _HTESSEL_N = 1.180
+const _HTESSEL_NU = 0.439          # m³ m⁻³
+const _HTESSEL_THETA_R = 0.010     # m³ m⁻³
+# Bounds that keep the HTESSEL matric potential finite and negative.
+const _HTESSEL_S_MIN = 1.0e-4
+const _HTESSEL_S_MAX = 0.9999
+const _HTESSEL_PSI_MIN = -1.0e6    # m
+
 """
-     make_set_initial_state_from_era5land(ic_path)
+    era5land_psi_matched_soil_water(swvl, cm, θ_r, ν)
+
+Return the volumetric water content [m³ m⁻³] on the retention curve `cm`, with
+residual water content `θ_r` and porosity `ν`, at the matric potential that the
+ERA5-Land volumetric water content `swvl` has on the ECMWF HTESSEL Class-2
+(Medium) van Genuchten curve (Balsamo et al., 2009, Table 2).
+
+The HTESSEL matric potential is bounded below by `-1e6 m`. The result is capped
+at `swvl`, so that soils more porous than the HTESSEL soil do not start wetter
+than ERA5-Land.
+"""
+function era5land_psi_matched_soil_water(
+    swvl::FT,
+    cm,
+    θ_r::FT,
+    ν::FT,
+) where {FT <: AbstractFloat}
+    cm_H = ClimaLand.Soil.vanGenuchten{FT}(;
+        α = FT(_HTESSEL_ALPHA),
+        n = FT(_HTESSEL_N),
+    )
+    S_H = clamp(
+        (swvl - FT(_HTESSEL_THETA_R)) / FT(_HTESSEL_NU - _HTESSEL_THETA_R),
+        FT(_HTESSEL_S_MIN),
+        FT(_HTESSEL_S_MAX),
+    )
+    ψ = max(ClimaLand.Soil.matric_potential(cm_H, S_H), FT(_HTESSEL_PSI_MIN))
+    ϑ_ψ = θ_r + ClimaLand.Soil.inverse_matric_potential(cm, ψ) * (ν - θ_r)
+    return clamp(min(ϑ_ψ, swvl), θ_r, ν)
+end
+
+"""
+    set_canopy_water_from_root_soil_potential!(Y, land)
+
+Set `Y.canopy.hydraulics.ϑ_l` in place to the plant water content in
+equilibrium with the root-weighted soil pressure head, computed from
+`Y.soil.ϑ_l` and `Y.soil.θ_i`.
+
+The soil pressure head is clamped to `[-400, 0] m` before averaging over the
+roots, so that frozen or very dry layers do not empty the canopy.
+"""
+function set_canopy_water_from_root_soil_potential!(Y, land)
+    FT = eltype(Y.soil.ϑ_l)
+    (; hydrology_cm, θ_r, ν, S_s) = land.soil.parameters
+    ψ_soil = @. clamp(
+        ClimaLand.Soil.pressure_head(
+            hydrology_cm,
+            θ_r,
+            Y.soil.ϑ_l,
+            ν - Y.soil.θ_i,
+            S_s,
+        ),
+        FT(-400),
+        FT(0),
+    )
+    ψ_roots = root_weighted_soil_potential(ψ_soil, land)
+    set_plant_water_from_potential!(
+        Y.canopy.hydraulics.ϑ_l,
+        land.canopy.hydraulics,
+        ψ_roots,
+    )
+    return nothing
+end
+
+"""
+    make_set_initial_state_from_era5land(
+        ic_path;
+        regridder_type = :InterpolationsRegridder,
+        extrapolation_bc = (
+            Interpolations.Periodic(),
+            Interpolations.Flat(),
+            Interpolations.Flat(),
+        ),
+        interpolation_method = Interpolations.Linear(),
+    )
 
 Creates and returns a function `set_ic!(Y,p,t,model)` which updates `Y` in place with
 the initial conditions from the file `ic_path`, which is assumed to be an nc file
@@ -1199,6 +1284,12 @@ The input file `ic_path` is expected to contain the following variables:
 - "swe": snow water equivalent
 - "swvl": soil total water content
 - "stl": soil temperature
+
+The soil water content is set to the value with the same matric potential on
+the retention curve of the soil model as `swvl` has on the retention curve of
+the ERA5-Land soil model ([Balsamo2009](@citet)), without exceeding `swvl`.
+With a `PlantHydraulicsModel`, the canopy water content starts in equilibrium
+with the root-weighted soil water potential.
 
 It is assumed that in CoupledAtmosphere simulations that `p.drivers` has
 been updated already.
@@ -1225,12 +1316,6 @@ function make_set_initial_state_from_era5land(
         surface_space = domain.space.surface
         subsurface_space = domain.space.subsurface
         FT = eltype(Y.soil.ϑ_l)
-
-        if land.canopy.hydraulics isa ClimaLand.Canopy.PlantHydraulicsModel
-            Y.canopy.hydraulics.ϑ_l .= land.canopy.hydraulics.parameters.ν
-        else
-            Y.canopy.hydraulics.ϑ_l .= 0
-        end
 
         set_canopy_component_initial_conditions!(
             Y,
@@ -1283,10 +1368,36 @@ function make_set_initial_state_from_era5land(
         if !isnothing(land.soilco2)
             set_soilco2_initial_conditions!(Y, p, land)
         end
+        if land.canopy.hydraulics isa ClimaLand.Canopy.PlantHydraulicsModel
+            set_canopy_water_from_root_soil_potential!(Y, land)
+        else
+            Y.canopy.hydraulics.ϑ_l .= 0
+        end
     end
     return set_ic!
 end
 
+"""
+    set_soil_initial_conditions_from_temperature_and_total_water!(
+        Y,
+        subsurface_space,
+        soil_ic_path,
+        soil;
+        water_varname = "swvl",
+        temp_varname = "stl",
+        regridder_type,
+        extrapolation_bc,
+        interpolation_method,
+    )
+
+Set `Y.soil.ϑ_l`, `Y.soil.θ_i`, and `Y.soil.ρe_int` in place from the ERA5-Land
+total volumetric water content `water_varname` and temperature `temp_varname`
+in the file `soil_ic_path`.
+
+The total water content is first mapped onto the retention curve of `soil` with
+`era5land_psi_matched_soil_water`, and then partitioned into liquid
+water and ice by temperature.
+"""
 function set_soil_initial_conditions_from_temperature_and_total_water!(
     Y,
     subsurface_space,
@@ -1323,7 +1434,13 @@ function set_soil_initial_conditions_from_temperature_and_total_water!(
     T_bounds = FT.(extrema(raw_temp_data[raw_temp_data .> 0]))
     close(raw_data)
     temperature .= clip_to_bounds.(temperature, T_bounds[1], T_bounds[2])
-    (; θ_r, ν, ρc_ds, earth_param_set) = soil.parameters
+    (; hydrology_cm, θ_r, ν, ρc_ds, earth_param_set) = soil.parameters
+    total_water_content .= era5land_psi_matched_soil_water.(
+        total_water_content,
+        hydrology_cm,
+        θ_r,
+        ν,
+    )
     _T_freeze = LP.T_freeze(earth_param_set)
     function liquid_soil_water(twc, T, θ_r, ν)
         if T > _T_freeze

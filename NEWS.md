@@ -2,6 +2,13 @@ ClimaLand.jl Release Notes
 ========================
 main
 ----
+- ![][badge-🔥behavioralΔ] `make_set_initial_state_from_era5land` now sets the
+  soil water content by matching the matric potential of ERA5-Land `swvl`
+  between the ERA5-Land (HTESSEL) retention curve and that of the soil model,
+  without exceeding `swvl`, and starts the canopy water of a
+  `PlantHydraulicsModel` in equilibrium with the root-weighted soil water
+  potential.
+  PR [#2013](https://github.com/CliMA/ClimaLand.jl/pull/2013)
 - ![][badge-✨feature] Added `EnvBeerLambertModel`, a Beer-Lambert radiative
   transfer scheme with leaf albedos and a leaf angle distribution learned from
   environmental conditions, and made it the default. The `BeerLambertModel`
