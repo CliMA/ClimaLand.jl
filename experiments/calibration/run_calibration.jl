@@ -38,7 +38,7 @@ const OUTPUT_DIR = if length(ARGS) >= 1
 elseif basename(PROGRAM_FILE) == "model_run.jl"
     dirname(dirname(dirname(abspath(PROGRAM_FILE))))
 else
-    "/glade/derecho/scratch/kdeck/calibrate_modis_scf_gpp_eflux"
+    "/glade/derecho/scratch/kdeck/calibrate_modis_scf2"
 end
 
 # Include the calibration configuration. This defines CALIBRATE_CONFIG,
