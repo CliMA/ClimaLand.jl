@@ -168,16 +168,19 @@ end
 
 Return the percentage of the unmasked area of `var` in each depth bin of
 `_WATER_TABLE_BINS`, weighting cells by the cosine of their latitude.
+
+This plot is retricted to latitudes within ±50∘.
 """
 function _water_table_area_shares(var)
     lats = ClimaAnalysis.latitudes(var)
     lat_dim = var.dim2index[ClimaAnalysis.latitude_name(var)]
+    mask = abs.(lats) .< 50
     weights = reshape(
-        cosd.(lats),
+        cosd.(lats) .* mask,
         ntuple(d -> d == lat_dim ? length(lats) : 1, ndims(var.data)),
     )
     weights = weights .* ones(size(var.data))
-    valid = isfinite.(var.data)
+    valid = isfinite.(var.data) .&& weights .> 0
     total = sum(weights[valid])
     return [
         100 * sum(weights[valid .& (lo .<= var.data .< hi)]) / total for
