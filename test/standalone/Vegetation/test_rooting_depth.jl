@@ -197,6 +197,147 @@ for FT in (Float32, Float64)
         @test "rootd" ∉ mapped_diagnostics
     end
 
+    @testset "PrescribedBiomassModel with a ClimateRootingDepth, FT = $FT" begin
+        LAI = TimeVaryingInput((t) -> FT(2))
+        tree_share = FT(0.4)
+        prescribed(rooting_depth) = Canopy.PrescribedBiomassModel{FT}(
+            pt,
+            LAI,
+            FT(3),
+            toml_dict;
+            tree_share,
+            SAI = FT(0.5),
+            RAI = FT(1),
+            rooting_depth,
+            height = FT(5),
+        )
+        mapped = prescribed(FT(0.5))
+        climate = prescribed(model)
+        # only the climate depth adds a state, that of the optimal-LAI model's climate
+        @test isempty(ClimaLand.prognostic_vars(mapped))
+        @test ClimaLand.prognostic_vars(climate) == (
+            :precip_annual,
+            :PET_annual,
+            :water_30d,
+            :PET_30d,
+            :deficit_annual,
+            :storage_index,
+            :age,
+        )
+        @test :rooting_depth in ClimaLand.auxiliary_vars(climate)
+        @test :rooting_depth ∉ ClimaLand.auxiliary_vars(mapped)
+        @test length(ClimaLand.auxiliary_types(climate)) ==
+              length(ClimaLand.auxiliary_vars(climate)) ==
+              length(ClimaLand.auxiliary_domain_names(climate))
+        @test isnothing(mapped.tree_share)
+        @test climate.tree_share == tree_share
+        # the climate depth needs a tree share
+        @test_throws ErrorException Canopy.PrescribedBiomassModel{FT}(
+            pt,
+            LAI,
+            toml_dict;
+            rooting_depth = model,
+            height = FT(5),
+        )
+        # the carbon pools inherit it
+        wrapped =
+            Canopy.PrognosticCarbonModel{FT}(climate, toml_dict; tree_share)
+        @test issubset(
+            ClimaLand.prognostic_vars(climate),
+            ClimaLand.prognostic_vars(wrapped),
+        )
+        @test wrapped.rooting_depth === model
+
+        earth_param_set = LP.LandParameters(toml_dict)
+        start_date = DateTime(2005)
+        radiation = PrescribedRadiativeFluxes(
+            FT,
+            TimeVaryingInput((t) -> FT(300)),
+            TimeVaryingInput((t) -> FT(300)),
+            start_date;
+            cosθs = (t, s) -> default_cos_zenith_angle(
+                t,
+                s;
+                insol_params = earth_param_set.insol_params,
+                latitude = FT(40),
+                longitude = FT(-120),
+            ),
+            toml_dict,
+        )
+        precip = TimeVaryingInput((t) -> FT(0))
+        atmos = ClimaLand.PrescribedAtmosphere(
+            precip,
+            precip,
+            TimeVaryingInput((t) -> FT(290)),
+            TimeVaryingInput((t) -> FT(2)),
+            TimeVaryingInput((t) -> FT(0.011)),
+            TimeVaryingInput((t) -> FT(101325)),
+            start_date,
+            FT(3),
+            toml_dict,
+        )
+        forcing =
+            (; atmos, radiation, ground = PrescribedGroundConditions{FT}())
+        canopy = Canopy.CanopyModel{FT}(
+            pt,
+            forcing,
+            LAI,
+            toml_dict;
+            biomass = climate,
+        )
+        Y, p, _ = initialize(canopy)
+        Y.canopy.hydraulics.ϑ_l .= canopy.hydraulics.parameters.ν / 2
+        Y.canopy.energy.T .= FT(290.5)
+        ClimaLand.Simulations.set_canopy_component_initial_conditions!(
+            Y,
+            p,
+            canopy.biomass,
+            canopy;
+            state_path = nothing,
+        )
+        b = Y.canopy.biomass
+        # without a state, the yearly totals start from the climatological
+        # precipitation, the PET equal to it
+        @test point(b.precip_annual) > 0
+        @test point(b.PET_annual) == point(b.precip_annual)
+        @test point(b.water_30d) ≈ point(b.precip_annual) * 30 / 365
+        @test point(b.deficit_annual) == 0
+        @test point(b.storage_index) == 0
+        @test point(b.age) == 0
+        t0 = 0.0
+        make_set_initial_cache(canopy)(p, Y, t0)
+        ρ_m_liq = LP.ρ_m_liq(earth_param_set)
+        @test point(p.canopy.biomass.rooting_depth) ≈
+              Canopy.climate_rooting_depth(
+            point(b.PET_annual) / ρ_m_liq,
+            point(b.storage_index) / ρ_m_liq,
+            tree_share,
+            model,
+        )
+        dY = similar(Y)
+        dY .= 0
+        make_compute_exp_tendency(canopy)(dY, Y, p, t0)
+        db = dY.canopy.biomass
+        # no precipitation: the yearly total decays over the long memory
+        τ_long = FT(toml_dict["optimal_lai_tau_long_term"])
+        @test point(db.precip_annual) ≈ -point(b.precip_annual) / τ_long
+        # radiation drives a PET, which fills its totals
+        @test point(db.PET_30d) > 0
+        @test point(db.water_30d) < 0
+        @test point(db.age) == 1
+
+        diagnostics = String[]
+        ClimaLand.Diagnostics.add_diagnostics!(diagnostics, canopy, climate)
+        @test "rootd" in diagnostics
+        mapped_diagnostics = String[]
+        ClimaLand.Diagnostics.add_diagnostics!(
+            mapped_diagnostics,
+            canopy,
+            mapped,
+        )
+        @test "rootd" ∉ mapped_diagnostics
+    end
+
     @testset "Deficit from monthly states, FT = $FT" begin
         # The PET exceeds the water input by 10 mol m^-2 in the 30 days to each of the
         # first 4 months

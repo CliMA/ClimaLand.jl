@@ -368,7 +368,8 @@ end
         SAI::FT = toml_dict["SAI"],
         RAI::FT = toml_dict["RAI"],
         rooting_depth = clm_rooting_depth(domain.space.surface),
-        height =  clm_canopy_height(domain.space.surface)
+        height =  clm_canopy_height(domain.space.surface),
+        tree_share = nothing,
     ) where {FT <: AbstractFloat}
 
 Creates a PrescribedBiomassModel on the provided domain, using parameters from `toml_dict`.
@@ -379,6 +380,10 @@ The following default parameters are used:
 - SAI = 0 (m2/m2) - stem area index
 - RAI = 1 (m2/m2) - root area index
 - height = 1m
+
+A `ClimateRootingDepth` as `rooting_depth` also needs the `tree_share` (scalar or
+Field) that weights its trees and grasses; its climate is integrated with the memory
+`"optimal_lai_tau_long_term"` of `toml_dict`.
 """
 function PrescribedBiomassModel{FT}(
     domain,
@@ -388,6 +393,7 @@ function PrescribedBiomassModel{FT}(
     RAI::FT = toml_dict["RAI"],
     rooting_depth = clm_rooting_depth(domain.space.surface),
     height = clm_canopy_height(domain.space.surface),
+    tree_share = nothing,
 ) where {FT <: AbstractFloat}
     plant_area_index = PrescribedAreaIndices(LAI, SAI, RAI)
     return PrescribedBiomassModel{
@@ -399,6 +405,11 @@ function PrescribedBiomassModel{FT}(
         plant_area_index,
         rooting_depth,
         height,
+        rooting_depth isa ClimateRootingDepth ? tree_share : nothing,
+        prescribed_rooting_depth_time_integrated_variables(
+            rooting_depth,
+            toml_dict["optimal_lai_tau_long_term"],
+        ),
     )
 end
 
@@ -422,7 +433,9 @@ of `ZhouOptimalLAIModel` (`area_index_from_max_lai`): SAI = (tree_share * SAI_co
 + (1 - tree_share) * SAI_coeff_grass) * maxLAI, and likewise for RAI. `maxLAI` may be a scalar or a
 ClimaCore Field (e.g. from `ClimaLand.Canopy.modis_max_lai(domain.space.surface)`),
 and `tree_share` defaults to the tree share of the natural vegetation of the CLM
-surface data (`clm_tree_share`).
+surface data (`clm_tree_share`). The tree share also weights the trees and grasses of a
+`ClimateRootingDepth` as `rooting_depth`, whose climate is integrated with the memory
+`"optimal_lai_tau_long_term"` of `toml_dict`.
 """
 function PrescribedBiomassModel{FT}(
     domain,
@@ -453,6 +466,11 @@ function PrescribedBiomassModel{FT}(
         plant_area_index,
         rooting_depth,
         height,
+        rooting_depth isa ClimateRootingDepth ? tree_share : nothing,
+        prescribed_rooting_depth_time_integrated_variables(
+            rooting_depth,
+            toml_dict["optimal_lai_tau_long_term"],
+        ),
     )
 end
 

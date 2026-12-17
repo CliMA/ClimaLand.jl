@@ -626,28 +626,7 @@ function set_canopy_component_initial_conditions!(
     end
 
     if !isnothing(state_path)
-        surface_space = axes(Y.canopy.biomass.LAI)
-        names, dates = NCDataset(state_path) do ds
-            filter(n -> haskey(ds, String(n)), ClimaLand.prognostic_vars(model)),
-            haskey(ds, "time") ? ds["time"][:] : nothing
-        end
-        isnothing(dates) ||
-            !isnothing(t0) ||
-            error(
-                "$state_path holds monthly states; pass the initial time `t0`",
-            )
-        start_date = isnothing(dates) ? nothing : date(t0)
-        for name in names
-            state = read_optimal_lai_state(
-                state_path,
-                String(name),
-                surface_space,
-                dates,
-                start_date,
-            )
-            field = getproperty(Y.canopy.biomass, name)
-            @. field = ifelse(isnan(state), field, state)
-        end
+        names = read_optimal_lai_state!(Y, model, state_path, t0)
         # 30-day totals the state does not hold follow its annual ones
         :water_30d in names || (
             Y.canopy.biomass.water_30d .=
@@ -663,11 +642,121 @@ function set_canopy_component_initial_conditions!(
 end
 
 """
+    read_optimal_lai_state!(Y, model, state_path, t0)
+
+Replaces the prognostic variables of the biomass model `model` in `Y.canopy.biomass`
+that the optimal-LAI state file at `state_path` holds by their state, where it has data,
+and returns their names. A file of monthly states is read at the day of the year of the
+date of the initial time `t0` (`read_optimal_lai_state`).
+"""
+function read_optimal_lai_state!(Y, model, state_path, t0)
+    b = Y.canopy.biomass
+    surface_space =
+        axes(getproperty(b, first(ClimaLand.prognostic_vars(model))))
+    names, dates = NCDataset(state_path) do ds
+        filter(n -> haskey(ds, String(n)), ClimaLand.prognostic_vars(model)),
+        haskey(ds, "time") ? ds["time"][:] : nothing
+    end
+    isnothing(dates) ||
+        !isnothing(t0) ||
+        error("$state_path holds monthly states; pass the initial time `t0`")
+    start_date = isnothing(dates) ? nothing : date(t0)
+    for name in names
+        state = read_optimal_lai_state(
+            state_path,
+            String(name),
+            surface_space,
+            dates,
+            start_date,
+        )
+        field = getproperty(b, name)
+        @. field = ifelse(isnan(state), field, state)
+    end
+    return names
+end
+
+"""
+    set_canopy_component_initial_conditions!(
+        Y,
+        p,
+        model::ClimaLand.Canopy.PrescribedBiomassModel,
+        canopy;
+        state_path = ClimaLand.Artifacts.optimal_lai_state_path(; context),
+        t0 = nothing,
+        ic_path = ClimaLand.Artifacts.optimal_lai_initial_conditions_path(; context),
+    )
+
+With a `ClimateRootingDepth`, sets the climate it responds to like that of a
+`ZhouOptimalLAIModel`: from the optimal-LAI state at `state_path`
+(`read_optimal_lai_state!`), unless it is `nothing`, and where it has no data from the
+climatological precipitation of the netCDF file at `ic_path`, with the PET equal to it,
+the 30-day totals the 30-day shares of the annual ones and `age` zero; then the
+variables of the depth itself (`set_rooting_depth_initial_conditions!`). A prescribed
+depth has no state.
+"""
+set_canopy_component_initial_conditions!(
+    Y,
+    p,
+    model::ClimaLand.Canopy.PrescribedBiomassModel,
+    canopy;
+    kwargs...,
+) = set_prescribed_rooting_depth_initial_conditions!(
+    Y,
+    model,
+    model.rooting_depth;
+    kwargs...,
+)
+set_prescribed_rooting_depth_initial_conditions!(
+    Y,
+    model,
+    rooting_depth;
+    kwargs...,
+) = nothing
+function set_prescribed_rooting_depth_initial_conditions!(
+    Y,
+    model,
+    rooting_depth::ClimaLand.Canopy.ClimateRootingDepth{FT};
+    state_path = ClimaLand.Artifacts.optimal_lai_state_path(;
+        context = ClimaComms.context(axes(Y.canopy.biomass.age)),
+    ),
+    t0 = nothing,
+    ic_path = ClimaLand.Artifacts.optimal_lai_initial_conditions_path(;
+        context = ClimaComms.context(axes(Y.canopy.biomass.age)),
+    ),
+) where {FT}
+    b = Y.canopy.biomass
+    surface_space = axes(b.age)
+    precip = SpaceVaryingInput(
+        ic_path,
+        "precip_annual",
+        surface_space;
+        regridder_type = :InterpolationsRegridder,
+        regridder_kwargs = (;
+            extrapolation_bc = (
+                Interpolations.Periodic(),
+                Interpolations.Flat(),
+            ),
+            interpolation_method = Interpolations.Constant(),
+        ),
+    )
+    @. b.precip_annual = ifelse(isnan(precip), zero(FT), precip)
+    b.PET_annual .= b.precip_annual
+    b.age .= 0
+    names =
+        isnothing(state_path) ? () :
+        read_optimal_lai_state!(Y, model, state_path, t0)
+    :water_30d in names || (b.water_30d .= b.precip_annual .* FT(30 / 365))
+    :PET_30d in names || (b.PET_30d .= b.PET_annual .* FT(30 / 365))
+    set_rooting_depth_initial_conditions!(Y, rooting_depth, state_path)
+    return nothing
+end
+
+"""
     set_rooting_depth_initial_conditions!(Y, rooting_depth, state_path)
 
-With a `ClimateRootingDepth`, sets the time integrated variables of the rooting depth of
-a `ZhouOptimalLAIModel` the optimal-LAI state at `state_path` does not hold, once the
-other ones are set: the yearly dry-season deficit `deficit_annual` sums the monthly
+With a `ClimateRootingDepth`, sets the time integrated variables of the rooting depth
+that the optimal-LAI state at `state_path` does not hold, once the other variables of
+the biomass model are set: the yearly dry-season deficit `deficit_annual` sums the monthly
 30-day deficits `max(PET_30d - water_30d, 0)` of the state, scaled to 365 days, or,
 without them, is the annual deficit `max(PET_annual - precip_annual, 0)`, a lower
 bound; the lagged `storage_index` starts at the storage index of the yearly totals. A
@@ -692,7 +781,7 @@ function set_rooting_depth_initial_conditions!(
     if !("deficit_annual" in in_state)
         @. b.deficit_annual = max(b.PET_annual - b.precip_annual, zero(FT))
         if "PET_30d" in in_state && "water_30d" in in_state && !isnothing(dates)
-            surface_space = axes(b.LAI)
+            surface_space = axes(b.deficit_annual)
             deficit = ClimaCore.Fields.zeros(surface_space)
             for d in dates
                 at = DateTime(year(d), month(d), day(d))

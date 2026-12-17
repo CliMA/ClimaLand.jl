@@ -484,6 +484,14 @@ end
 function add_diagnostics!(
     diagnostics,
     model::CanopyModel,
+    subcomponent::PrescribedBiomassModel,
+)
+    add_diagnostics!(diagnostics, model, subcomponent.rooting_depth)
+    return nothing
+end
+function add_diagnostics!(
+    diagnostics,
+    model::CanopyModel,
     subcomponent::ClimateRootingDepth,
 )
     append!(diagnostics, ["rootd"])

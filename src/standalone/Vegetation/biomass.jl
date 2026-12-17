@@ -232,9 +232,12 @@ function PrescribedAreaIndices(LAI::AbstractTimeVaryingInput, SAI, RAI)
 end
 
 """
-    struct PrescribedBiomassModel{FT, PSAI <: PrescribedAreaIndices, RDTH <: Union{FT, ClimaCore.Fields.Field}} <: AbstractBiomassModel{FT}
+    struct PrescribedBiomassModel{FT, PSAI <: PrescribedAreaIndices, RDTH <: Union{FT, ClimaCore.Fields.Field, ClimateRootingDepth{FT}}, HTH, TSH, TIV} <: AbstractBiomassModel{FT}
 
-A prescribed biomass model where LAI, SAI, RAI, rooting depth, and height are prescribed.
+A prescribed biomass model where LAI, SAI, RAI and height are prescribed. The rooting
+depth is prescribed, or computed from the simulated climate and the tree share
+(`ClimateRootingDepth`), whose climate the model then integrates in time
+(`prescribed_rooting_depth_time_integrated_variables`).
 
 In  global run with patches
 of bare soil, you can "turn off" the canopy model (to get zero root extraction, zero absorption and
@@ -245,21 +248,47 @@ $(DocStringExtensions.FIELDS)
 struct PrescribedBiomassModel{
     FT,
     PSAI <: PrescribedAreaIndices,
-    RDTH <: Union{FT, ClimaCore.Fields.Field},
+    RDTH <: Union{FT, ClimaCore.Fields.Field, ClimateRootingDepth{FT}},
     HTH <: Union{FT, ClimaCore.Fields.Field},
+    TSH,
+    TIV,
 } <: AbstractBiomassModel{FT}
     "The plant area index model for LAI, SAI, RAI"
     plant_area_index::PSAI
-    "Rooting depth parameter (m) - a characteristic depth below which 1/e of the root mass lies"
+    "Rooting depth (m), a characteristic depth below which 1/e of the root mass lies: a scalar or Field, or `ClimateRootingDepth`"
     rooting_depth::RDTH
     "Canopy height (m) - can be scalar (uniform) or spatially-varying Field"
     height::HTH
+    "Tree share of the vegetation (dimensionless), which weights the trees and grasses of a `ClimateRootingDepth`; `nothing` with a prescribed depth"
+    tree_share::TSH
+    "Time-integrated variables: the climate of a `ClimateRootingDepth`, none with a prescribed depth"
+    time_integrated_vars::TIV
     function PrescribedBiomassModel{FT, PSAI, RDTH, HTH}(
         plant_area_index,
         rooting_depth,
         height,
+        tree_share = nothing,
+        time_integrated_vars = ClimaLand.time_integrated_variables(),
     ) where {FT, PSAI, RDTH, HTH}
-        new{FT, PSAI, RDTH, HTH}(plant_area_index, rooting_depth, height)
+        rooting_depth isa ClimateRootingDepth &&
+            (isnothing(tree_share) || isempty(time_integrated_vars)) &&
+            error(
+                "A `ClimateRootingDepth` needs the tree share and the time-integrated variables of its climate: build the model with a `toml_dict`",
+            )
+        new{
+            FT,
+            PSAI,
+            RDTH,
+            HTH,
+            typeof(tree_share),
+            typeof(time_integrated_vars),
+        }(
+            plant_area_index,
+            rooting_depth,
+            height,
+            tree_share,
+            time_integrated_vars,
+        )
     end
 end
 
@@ -290,12 +319,29 @@ function PrescribedBiomassModel{FT}(;
     PrescribedBiomassModel{FT, typeof.(args)...}(args...)
 end
 
-ClimaLand.auxiliary_vars(model::PrescribedBiomassModel) =
-    (:area_index, :lai_prev)
-ClimaLand.auxiliary_types(model::PrescribedBiomassModel{FT}) where {FT} =
-    (NamedTuple{(:root, :stem, :leaf), Tuple{FT, FT, FT}}, FT)
-ClimaLand.auxiliary_domain_names(::PrescribedBiomassModel) =
-    (:surface, :surface)
+ClimaLand.auxiliary_vars(model::PrescribedBiomassModel) = (
+    :area_index,
+    :lai_prev,
+    rooting_depth_auxiliary_vars(model.rooting_depth)...,
+)
+ClimaLand.auxiliary_types(model::PrescribedBiomassModel{FT}) where {FT} = (
+    NamedTuple{(:root, :stem, :leaf), Tuple{FT, FT, FT}},
+    FT,
+    map(_ -> FT, rooting_depth_auxiliary_vars(model.rooting_depth))...,
+)
+ClimaLand.auxiliary_domain_names(model::PrescribedBiomassModel) = (
+    :surface,
+    :surface,
+    map(_ -> :surface, rooting_depth_auxiliary_vars(model.rooting_depth))...,
+)
+ClimaLand.prognostic_vars(model::PrescribedBiomassModel) =
+    ClimaLand.time_integrated_prognostic_vars(model.time_integrated_vars)
+ClimaLand.prognostic_types(model::PrescribedBiomassModel) =
+    ClimaLand.time_integrated_prognostic_types(model.time_integrated_vars)
+ClimaLand.prognostic_domain_names(model::PrescribedBiomassModel) =
+    ClimaLand.time_integrated_prognostic_domain_names(
+        model.time_integrated_vars,
+    )
 
 function clip(x::FT, threshold::FT) where {FT}
     x > threshold ? x : FT(0)
@@ -321,7 +367,8 @@ prescribed_lai_input(model::AbstractBiomassModel) = error(
         canopy,
     ) where {FT}
 
-Sets the area indices pertaining to their values at time t.
+Sets the area indices pertaining to their values at time t, and, with a
+`ClimateRootingDepth`, the rooting depth (`set_rooting_depth!`).
 
 Note that we clip all values of LAI below 0.05 to zero, and SAI to zero
 where the plant area index is below 0.05 ([`clip_absent_plant_area!`](@ref)).
@@ -346,6 +393,7 @@ function update_plant_area_indices!(
     @. p.canopy.biomass.area_index.stem = SAI
     @. p.canopy.biomass.area_index.root = RAI
     clip_absent_plant_area!(p.canopy.biomass.area_index)
+    set_rooting_depth!(p, Y, component.rooting_depth, component, canopy)
     mask_biomass!(p, Val(canopy.boundary_conditions.prognostic_land_components))
 end
 
@@ -941,6 +989,35 @@ ground_water_input(p, prognostic_land_components) =
     @. lazy(p.drivers.P_liq + p.drivers.P_snow)
 
 """
+    precipitation_flux(p, ρ_m_liq)
+
+Precipitation, rain and snow (mol H2O m^-2 s^-1, positive), from the negative-downward
+volume fluxes of the drivers and the molar density of liquid water `ρ_m_liq`.
+"""
+precipitation_flux(p, ρ_m_liq) =
+    @. lazy(-(p.drivers.P_liq + p.drivers.P_snow) * ρ_m_liq)
+
+"""
+    potential_evaporation_flux(p, ϵ_sfc, σ, M_w, thermo_params)
+
+Potential evaporation (mol H2O m^-2 s^-1) of the drivers (`potential_evaporation`),
+with the surface emissivity `ϵ_sfc`, the Stefan-Boltzmann constant `σ` and the molar
+mass of water `M_w`.
+"""
+potential_evaporation_flux(p, ϵ_sfc, σ, M_w, thermo_params) = @. lazy(
+    potential_evaporation(
+        p.drivers.SW_d,
+        p.drivers.LW_d,
+        p.drivers.T,
+        p.drivers.P,
+        ϵ_sfc,
+        σ,
+        M_w,
+        thermo_params,
+    ),
+)
+
+"""
     leaf_cost_tree_share(tree_share, p)
 
 Tree share that sets the leaf cost `z`: the prescribed one, or the climate tree share
@@ -1278,25 +1355,13 @@ function ClimaLand.make_compute_exp_tendency(
             Y.canopy.biomass.A0_annual,
             tivs.A0_annual.reduction,
         )
-        # P_liq/P_snow are negative-downward volume fluxes (m/s); negate for a positive total.
-        precip = @. lazy(-(p.drivers.P_liq + p.drivers.P_snow) * ρ_m_liq)
+        precip = precipitation_flux(p, ρ_m_liq)
         @. dY.canopy.biomass.precip_annual = apply_time_reduction(
             precip,
             Y.canopy.biomass.precip_annual,
             tivs.precip_annual.reduction,
         )
-        PET = @. lazy(
-            potential_evaporation(
-                p.drivers.SW_d,
-                p.drivers.LW_d,
-                p.drivers.T,
-                p.drivers.P,
-                ϵ_sfc,
-                σ,
-                M_w,
-                thermo_params,
-            ),
-        )
+        PET = potential_evaporation_flux(p, ϵ_sfc, σ, M_w, thermo_params)
         # PET_annual / precip_annual is the aridity index behind f0.
         @. dY.canopy.biomass.PET_annual = apply_time_reduction(
             PET,
@@ -1466,23 +1531,17 @@ function rooting_depth_tendency!(dY, Y, ::ClimateRootingDepth, tivs, month)
 end
 
 """
-    set_rooting_depth!(p, Y, rooting_depth, component::ZhouOptimalLAIModel, canopy)
+    set_rooting_depth!(p, Y, rooting_depth, component, canopy)
 
 With a `ClimateRootingDepth`, sets `p.canopy.biomass.rooting_depth` (m) from the annual
-PET and the storage index in `Y` and the tree share that sets the leaf cost
-(`climate_rooting_depth`); a prescribed depth needs nothing.
+PET and the storage index in `Y` and the tree share of the biomass model `component`
+(`rooting_depth_tree_share`, `climate_rooting_depth`); a prescribed depth needs nothing.
 """
 set_rooting_depth!(p, Y, rooting_depth, component, canopy) = nothing
-function set_rooting_depth!(
-    p,
-    Y,
-    model::ClimateRootingDepth,
-    component::ZhouOptimalLAIModel,
-    canopy,
-)
+function set_rooting_depth!(p, Y, model::ClimateRootingDepth, component, canopy)
     ρ_m_liq = LP.ρ_m_liq(canopy.earth_param_set) # mol m^-3
     b = Y.canopy.biomass
-    tree = leaf_cost_tree_share(component.tree_share, p)
+    tree = rooting_depth_tree_share(component, p)
     @. p.canopy.biomass.rooting_depth = climate_rooting_depth(
         b.PET_annual / ρ_m_liq,
         b.storage_index / ρ_m_liq,
@@ -1490,6 +1549,122 @@ function set_rooting_depth!(
         model,
     )
     return nothing
+end
+
+"""
+    rooting_depth_tree_share(component, p)
+
+Tree share that weights the trees and grasses of a `ClimateRootingDepth`: that of the
+leaf cost of a `ZhouOptimalLAIModel` (`leaf_cost_tree_share`), or the tree share of a
+`PrescribedBiomassModel`.
+"""
+rooting_depth_tree_share(component::ZhouOptimalLAIModel, p) =
+    leaf_cost_tree_share(component.tree_share, p)
+rooting_depth_tree_share(component::PrescribedBiomassModel, p) =
+    component.tree_share
+
+"""
+    prescribed_rooting_depth_time_integrated_variables(rooting_depth, τ_long)
+
+The time integrated variables of a `PrescribedBiomassModel`: none for a prescribed
+depth. A `ClimateRootingDepth` needs the climate it responds to, the variables of the
+same names of `ZhouOptimalLAIModel`: the 1-year totals of the precipitation and of the
+PET, `precip_annual` and `PET_annual`, `RunningSum`s smoothed over `τ_long`; the 30-day
+totals of the water input and of the PET, `water_30d` and `PET_30d`; those of the depth
+(`rooting_depth_time_integrated_variables`); and their `age`.
+"""
+prescribed_rooting_depth_time_integrated_variables(rooting_depth, τ_long) =
+    ClimaLand.time_integrated_variables()
+function prescribed_rooting_depth_time_integrated_variables(
+    model::ClimateRootingDepth{FT},
+    τ_long,
+) where {FT}
+    seconds_per_day = IP.day(IP.InsolationParameters(FT))
+    month = 30 * seconds_per_day
+    year = 365 * seconds_per_day
+    return ClimaLand.time_integrated_variables(
+        ClimaLand.TimeIntegratedVariable{FT}(;
+            name = :precip_annual,
+            reduction = ClimaLand.RunningSum(year, FT(τ_long)),
+        ),
+        ClimaLand.TimeIntegratedVariable{FT}(;
+            name = :PET_annual,
+            reduction = ClimaLand.RunningSum(year, FT(τ_long)),
+        ),
+        ClimaLand.TimeIntegratedVariable{FT}(;
+            name = :water_30d,
+            reduction = ClimaLand.RunningSum(month, month),
+        ),
+        ClimaLand.TimeIntegratedVariable{FT}(;
+            name = :PET_30d,
+            reduction = ClimaLand.RunningSum(month, month),
+        ),
+        rooting_depth_time_integrated_variables(model, year, FT(τ_long))...,
+        ClimaLand.TimeIntegratedVariable{FT}(;
+            name = :age,
+            reduction = ClimaLand.TimeIntegral(),
+        ),
+    )
+end
+
+"""
+    ClimaLand.make_compute_exp_tendency(component::PrescribedBiomassModel, canopy)
+
+Advances the climate of a `ClimateRootingDepth`
+(`prescribed_rooting_depth_time_integrated_variables`) as `ZhouOptimalLAIModel` does:
+the yearly totals of the precipitation (`precipitation_flux`) and of the PET
+(`potential_evaporation_flux`), the 30-day totals of the water input
+(`ground_water_input`) and of the PET, and those of the depth (`rooting_depth_tendency!`).
+A prescribed depth has no tendency.
+"""
+ClimaLand.make_compute_exp_tendency(component::PrescribedBiomassModel, canopy) =
+    make_rooting_depth_climate_tendency(
+        component.rooting_depth,
+        component,
+        canopy,
+    )
+make_rooting_depth_climate_tendency(rooting_depth, component, canopy) =
+    (dY, Y, p, t) -> nothing
+function make_rooting_depth_climate_tendency(
+    model::ClimateRootingDepth{FT},
+    component,
+    canopy,
+) where {FT}
+    earth_param_set = canopy.earth_param_set
+    ρ_m_liq = LP.ρ_m_liq(earth_param_set)
+    σ = LP.Stefan(earth_param_set)
+    M_w = LP.molar_mass_water(earth_param_set)
+    thermo_params = LP.thermodynamic_parameters(earth_param_set)
+    ϵ_sfc = canopy.radiative_transfer.parameters.ϵ_canopy
+    prognostic_land_components =
+        Val(canopy.boundary_conditions.prognostic_land_components)
+    tivs = component.time_integrated_vars
+    month = 30 * IP.day(IP.InsolationParameters(FT))
+    function compute_exp_tendency!(dY, Y, p, t)
+        b = Y.canopy.biomass
+        precip = precipitation_flux(p, ρ_m_liq)
+        @. dY.canopy.biomass.precip_annual = apply_time_reduction(
+            precip,
+            b.precip_annual,
+            tivs.precip_annual.reduction,
+        )
+        PET = potential_evaporation_flux(p, ϵ_sfc, σ, M_w, thermo_params)
+        @. dY.canopy.biomass.PET_annual =
+            apply_time_reduction(PET, b.PET_annual, tivs.PET_annual.reduction)
+        water_input = ground_water_input(p, prognostic_land_components)
+        @. dY.canopy.biomass.water_30d = apply_time_reduction(
+            -water_input * ρ_m_liq,
+            b.water_30d,
+            tivs.water_30d.reduction,
+        )
+        @. dY.canopy.biomass.PET_30d =
+            apply_time_reduction(PET, b.PET_30d, tivs.PET_30d.reduction)
+        rooting_depth_tendency!(dY, Y, model, tivs, month)
+        @. dY.canopy.biomass.age =
+            apply_time_reduction(one(FT), b.age, tivs.age.reduction)
+        return nothing
+    end
+    return compute_exp_tendency!
 end
 
 """
