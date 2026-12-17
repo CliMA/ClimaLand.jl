@@ -4,11 +4,12 @@ main
 ----
 - ![][badge-✨feature] ![][badge-🔥behavioralΔ] Add `ClimateRootingDepth`, the new default
   rooting depth of `ZhouOptimalLAIModel` (and so of `PrognosticCarbonModel`), which follows
-  the simulated climate and tree share rather than the CLM map: the D95 of trees and grasses
-  rises with the annual potential evaporation and the storage index of Schenk and Jackson
-  (2009), weighted by the tree share. Pass
-  `rooting_depth = clm_rooting_depth(surface_space)` for the CLM map. Prescribed-LAI models
-  keep their rooting depth. New diagnostic `rootd`. Retune, against the global long-run
+  the simulated climate and tree share rather than the CLM map: the D95 of trees and of
+  grasses, new state variables, relax over 10 years and 1 year (`rooting_depth_tau_tree`,
+  `rooting_depth_tau_grass`) to their values for the annual potential evaporation and the
+  storage index of Schenk and Jackson (2009), and are weighted by the tree share. Pass
+  `rooting_depth = clm_rooting_depth(surface_space)` for the CLM map. `PrescribedBiomassModel`
+  accepts it too, with a tree share. New diagnostic `rootd`. Retune, against the global long-run
   leaderboard with the perched water table, the optimal-LAI and root respiration parameters,
   the rooting-depth coefficients, and parameters shared with prescribed LAI (soil CO2,
   moisture stress, dry soil layer, soil and canopy roughness, leaf drag, snow albedo and cover,

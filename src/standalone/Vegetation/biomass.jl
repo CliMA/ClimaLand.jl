@@ -647,8 +647,8 @@ of the maintenance load (`maintenance_days`, see `leaf_cost_scale`) above freezi
 their `age`, the time since the start. The yearly ones average all of their history
 until it reaches τ_long, so they hardly depend on their initial values.
 
-With a `ClimateRootingDepth`, two more carry the climate the rooting depth responds to
-(`rooting_depth_time_integrated_variables`).
+With a `ClimateRootingDepth`, three more carry the dry-season deficit and the D95 of
+trees and grasses (`rooting_depth_time_integrated_variables`).
 """
 function ZhouOptimalLAIModel{FT}(
     parameters::OptimalLAIParameters{FT};
@@ -1458,6 +1458,7 @@ function ClimaLand.make_compute_exp_tendency(
             component.rooting_depth,
             tivs,
             30 * seconds_per_day,
+            ρ_m_liq,
         )
         @. dY.canopy.biomass.age =
             apply_time_reduction(one(FT), b.age, tivs.age.reduction)
@@ -1472,18 +1473,19 @@ end
 """
     rooting_depth_time_integrated_variables(rooting_depth, year, τ_long)
 
-The time integrated variables a rooting depth of `ZhouOptimalLAIModel` needs: none for
-a prescribed depth. A `ClimateRootingDepth` needs two, in mol m^-2 of water:
-- `deficit_annual`, the yearly total of the dry-season water deficit, the positive part
-  of the 30-day PET minus the 30-day water input (`PET_30d - water_30d`) spread over
-  30 days, a 1-year `RunningSum` like `PET_annual`;
-- `storage_index`, a `RunningMean` over `τ_long` of the storage index of the yearly
-  totals (`storage_index`), so that the depth follows the climate of the last years
-  rather than the seasonal cycle of the yearly totals.
+The time integrated variables a rooting depth needs: none for a prescribed depth. A
+`ClimateRootingDepth` needs three:
+- `deficit_annual` (mol m^-2 of water), the yearly total of the dry-season water
+  deficit, the positive part of the 30-day PET minus the 30-day water input
+  (`PET_30d - water_30d`) spread over 30 days, a 1-year `RunningSum` like `PET_annual`;
+- `D95_tree` and `D95_grass` (m), the depths above which 95% of the roots of trees and
+  of grasses lie, `RunningMean`s over `τ_tree` and `τ_grass` of their climate values
+  (`growth_form_d95`): trees build and keep deep roots over years, grasses re-root within
+  seasons.
 """
 rooting_depth_time_integrated_variables(rooting_depth, year, τ_long) = ()
 rooting_depth_time_integrated_variables(
-    ::ClimateRootingDepth{FT},
+    model::ClimateRootingDepth{FT},
     year,
     τ_long,
 ) where {FT} = (
@@ -1492,8 +1494,12 @@ rooting_depth_time_integrated_variables(
         reduction = ClimaLand.RunningSum(year, τ_long),
     ),
     ClimaLand.TimeIntegratedVariable{FT}(;
-        name = :storage_index,
-        reduction = ClimaLand.RunningMean(τ_long),
+        name = :D95_tree,
+        reduction = ClimaLand.RunningMean(model.τ_tree),
+    ),
+    ClimaLand.TimeIntegratedVariable{FT}(;
+        name = :D95_grass,
+        reduction = ClimaLand.RunningMean(model.τ_grass),
     ),
 )
 
@@ -1507,14 +1513,23 @@ rooting_depth_auxiliary_vars(rooting_depth) = ()
 rooting_depth_auxiliary_vars(::ClimateRootingDepth) = (:rooting_depth,)
 
 """
-    rooting_depth_tendency!(dY, Y, rooting_depth, tivs, month)
+    rooting_depth_tendency!(dY, Y, rooting_depth, tivs, month, ρ_m_liq)
 
 Tendencies of the time integrated variables of `rooting_depth`
 (`rooting_depth_time_integrated_variables`), with `month` the 30-day window (s) of
-`PET_30d` and `water_30d`; none for a prescribed depth.
+`PET_30d` and `water_30d` and `ρ_m_liq` the molar density of liquid water (mol m^-3);
+none for a prescribed depth. The D95 of trees and grasses relax to their values for the
+yearly totals of the state (`growth_form_d95`, `storage_index`).
 """
-rooting_depth_tendency!(dY, Y, rooting_depth, tivs, month) = nothing
-function rooting_depth_tendency!(dY, Y, ::ClimateRootingDepth, tivs, month)
+rooting_depth_tendency!(dY, Y, rooting_depth, tivs, month, ρ_m_liq) = nothing
+function rooting_depth_tendency!(
+    dY,
+    Y,
+    model::ClimateRootingDepth,
+    tivs,
+    month,
+    ρ_m_liq,
+)
     b = Y.canopy.biomass
     @. dY.canopy.biomass.deficit_annual = growing_running_sum_tendency(
         max(b.PET_30d - b.water_30d, zero(b.PET_30d)) / month,
@@ -1522,10 +1537,21 @@ function rooting_depth_tendency!(dY, Y, ::ClimateRootingDepth, tivs, month)
         b.age,
         tivs.deficit_annual.reduction,
     )
-    @. dY.canopy.biomass.storage_index = apply_time_reduction(
-        storage_index(b.PET_annual, b.precip_annual, b.deficit_annual),
-        b.storage_index,
-        tivs.storage_index.reduction,
+    (; a_tree, b_tree, a_grass, b_grass, S_half, D95_min) = model
+    PET_a = @. lazy(b.PET_annual / ρ_m_liq)
+    S = @. lazy(
+        storage_index(b.PET_annual, b.precip_annual, b.deficit_annual) /
+        ρ_m_liq,
+    )
+    @. dY.canopy.biomass.D95_tree = apply_time_reduction(
+        growth_form_d95(PET_a, S, a_tree, b_tree, S_half, D95_min),
+        b.D95_tree,
+        tivs.D95_tree.reduction,
+    )
+    @. dY.canopy.biomass.D95_grass = apply_time_reduction(
+        growth_form_d95(PET_a, S, a_grass, b_grass, S_half, D95_min),
+        b.D95_grass,
+        tivs.D95_grass.reduction,
     )
     return nothing
 end
@@ -1533,21 +1559,16 @@ end
 """
     set_rooting_depth!(p, Y, rooting_depth, component, canopy)
 
-With a `ClimateRootingDepth`, sets `p.canopy.biomass.rooting_depth` (m) from the annual
-PET and the storage index in `Y` and the tree share of the biomass model `component`
-(`rooting_depth_tree_share`, `climate_rooting_depth`); a prescribed depth needs nothing.
+With a `ClimateRootingDepth`, sets `p.canopy.biomass.rooting_depth` (m) from the D95 of
+trees and grasses in `Y` and the tree share of the biomass model `component`
+(`rooting_depth_tree_share`, `rooting_depth_from_d95`); a prescribed depth needs nothing.
 """
 set_rooting_depth!(p, Y, rooting_depth, component, canopy) = nothing
 function set_rooting_depth!(p, Y, model::ClimateRootingDepth, component, canopy)
-    ρ_m_liq = LP.ρ_m_liq(canopy.earth_param_set) # mol m^-3
     b = Y.canopy.biomass
     tree = rooting_depth_tree_share(component, p)
-    @. p.canopy.biomass.rooting_depth = climate_rooting_depth(
-        b.PET_annual / ρ_m_liq,
-        b.storage_index / ρ_m_liq,
-        tree,
-        model,
-    )
+    @. p.canopy.biomass.rooting_depth =
+        rooting_depth_from_d95(b.D95_tree, b.D95_grass, tree, model)
     return nothing
 end
 
@@ -1659,7 +1680,7 @@ function make_rooting_depth_climate_tendency(
         )
         @. dY.canopy.biomass.PET_30d =
             apply_time_reduction(PET, b.PET_30d, tivs.PET_30d.reduction)
-        rooting_depth_tendency!(dY, Y, model, tivs, month)
+        rooting_depth_tendency!(dY, Y, model, tivs, month, ρ_m_liq)
         @. dY.canopy.biomass.age =
             apply_time_reduction(one(FT), b.age, tivs.age.reduction)
         return nothing

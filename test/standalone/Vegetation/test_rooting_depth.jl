@@ -24,6 +24,8 @@ for FT in (Float32, Float64)
         @test model.S_half == FT(0.3)
         @test model.D95_min == FT(0.3)
         @test model.D95_max == FT(10)
+        @test model.τ_tree == FT(3.1536e8)
+        @test model.τ_grass == FT(3.1536e7)
         @test model isa Canopy.ClimateRootingDepth{FT}
     end
 
@@ -57,6 +59,16 @@ for FT in (Float32, Float64)
         @test 3 * d(0.1, 0, 0.5) ≈ model.D95_min
         @test 3 * d(10, 2, 1) ≈ model.D95_max
         @test d(1.5, 0.3, 0.5) isa FT
+        # the depth of given D95 of trees and grasses
+        D(D95_tree, D95_grass, tree) = Canopy.rooting_depth_from_d95(
+            FT(D95_tree),
+            FT(D95_grass),
+            FT(tree),
+            model,
+        )
+        @test D(2.4, 0.6, 0.5) ≈ FT(0.5)
+        @test D(30, 30, 0.5) ≈ model.D95_max / 3
+        @test D(2.4, 0.6, 0.5) isa FT
     end
 
     longlat = (FT(-118.14), FT(34.15))
@@ -71,7 +83,7 @@ for FT in (Float32, Float64)
         climate =
             Canopy.ZhouOptimalLAIModel{FT}(pt, toml_dict; rooting_depth = model)
         # only the climate depth adds its state and cache
-        new_vars = (:deficit_annual, :storage_index)
+        new_vars = (:deficit_annual, :D95_tree, :D95_grass)
         @test ClimaLand.prognostic_vars(climate) ==
               (ClimaLand.prognostic_vars(mapped)..., new_vars...)
         @test isempty(intersect(ClimaLand.prognostic_vars(mapped), new_vars))
@@ -150,18 +162,31 @@ for FT in (Float32, Float64)
         # without the monthly states, the deficit starts at the annual one
         @test point(b.deficit_annual) ≈
               max(point(b.PET_annual) - point(b.precip_annual), 0)
-        @test point(b.storage_index) ≈ Canopy.storage_index(
-            point(b.PET_annual),
-            point(b.precip_annual),
-            point(b.deficit_annual),
+        # and without a state, the D95 start at their climate values
+        ρ_m_liq = LP.ρ_m_liq(earth_param_set)
+        PET_a = point(b.PET_annual) / ρ_m_liq
+        S =
+            Canopy.storage_index(
+                point(b.PET_annual),
+                point(b.precip_annual),
+                point(b.deficit_annual),
+            ) / ρ_m_liq
+        d95(a, b_U) = Canopy.growth_form_d95(
+            PET_a,
+            S,
+            a,
+            b_U,
+            model.S_half,
+            model.D95_min,
         )
+        @test point(b.D95_tree) ≈ d95(model.a_tree, model.b_tree)
+        @test point(b.D95_grass) ≈ d95(model.a_grass, model.b_grass)
         t0 = 0.0
         make_set_initial_cache(canopy)(p, Y, t0)
-        ρ_m_liq = LP.ρ_m_liq(earth_param_set)
         d = point(p.canopy.biomass.rooting_depth)
         @test d ≈ Canopy.climate_rooting_depth(
-            point(b.PET_annual) / ρ_m_liq,
-            point(b.storage_index) / ρ_m_liq,
+            PET_a,
+            S,
             point(p.canopy.biomass.composition.tree),
             model,
         )
@@ -169,11 +194,19 @@ for FT in (Float32, Float64)
         dY = similar(Y)
         dY .= 0
         make_compute_exp_tendency(canopy)(dY, Y, p, t0)
-        # the 30-day totals are seeded from the yearly ones, so the deficit and the
-        # storage index start in balance
+        # the 30-day totals are seeded from the yearly ones, so the deficit starts in
+        # balance, and the D95 start at their climate values
         scale = point(b.deficit_annual) + eps(FT)
         @test point(dY.canopy.biomass.deficit_annual) ≈ 0 atol = 1e-6 * scale
-        @test point(dY.canopy.biomass.storage_index) ≈ 0 atol = 1e-6 * scale
+        @test point(dY.canopy.biomass.D95_tree) ≈ 0 atol = 1e-6 / model.τ_tree
+        @test point(dY.canopy.biomass.D95_grass) ≈ 0 atol = 1e-6 / model.τ_grass
+        # away from it, each relaxes over its own timescale
+        Y.canopy.biomass.D95_tree .+= 1
+        Y.canopy.biomass.D95_grass .-= FT(0.1)
+        make_compute_exp_tendency(canopy)(dY, Y, p, t0)
+        @test point(dY.canopy.biomass.D95_tree) ≈ -1 / model.τ_tree rtol = 1e-3
+        @test point(dY.canopy.biomass.D95_grass) ≈ FT(0.1) / model.τ_grass rtol =
+            1e-3
 
         diagnostics = String[]
         ClimaLand.Diagnostics.add_diagnostics!(diagnostics, canopy, biomass)
@@ -221,7 +254,8 @@ for FT in (Float32, Float64)
             :water_30d,
             :PET_30d,
             :deficit_annual,
-            :storage_index,
+            :D95_tree,
+            :D95_grass,
             :age,
         )
         @test :rooting_depth in ClimaLand.auxiliary_vars(climate)
@@ -302,15 +336,15 @@ for FT in (Float32, Float64)
         @test point(b.PET_annual) == point(b.precip_annual)
         @test point(b.water_30d) ≈ point(b.precip_annual) * 30 / 365
         @test point(b.deficit_annual) == 0
-        @test point(b.storage_index) == 0
         @test point(b.age) == 0
         t0 = 0.0
         make_set_initial_cache(canopy)(p, Y, t0)
         ρ_m_liq = LP.ρ_m_liq(earth_param_set)
+        # no deficit, no store: the D95 start at those of the PET alone
         @test point(p.canopy.biomass.rooting_depth) ≈
               Canopy.climate_rooting_depth(
             point(b.PET_annual) / ρ_m_liq,
-            point(b.storage_index) / ρ_m_liq,
+            FT(0),
             tree_share,
             model,
         )
@@ -368,6 +402,19 @@ for FT in (Float32, Float64)
                 state(month -> month <= 4 ? 40 : 80),
                 ("lon", "lat", "time"),
             )
+            # a state holds the D95 of trees; that of grasses has no data
+            NCDatasets.defVar(
+                ds,
+                "D95_tree",
+                state(month -> 2.5),
+                ("lon", "lat", "time"),
+            )
+            NCDatasets.defVar(
+                ds,
+                "D95_grass",
+                state(month -> NaN),
+                ("lon", "lat", "time"),
+            )
         end
         zhou =
             Canopy.ZhouOptimalLAIModel{FT}(pt, toml_dict; rooting_depth = model)
@@ -380,11 +427,12 @@ for FT in (Float32, Float64)
                 )
             ),
         )
+        earth_param_set = LP.LandParameters(toml_dict)
         ClimaLand.Simulations.set_canopy_component_initial_conditions!(
             Y,
             nothing,
             zhou,
-            nothing,
+            (; earth_param_set),
             ClimaLand.Artifacts.optimal_lai_initial_conditions_path(),
             Canopy.modis_max_lai(surface_space),
             FT(1),
@@ -394,10 +442,19 @@ for FT in (Float32, Float64)
         )
         b = Y.canopy.biomass
         @test point(b.deficit_annual) ≈ 4 * 10 * 365 / 360 rtol = 1e-4
-        @test point(b.storage_index) ≈ Canopy.storage_index(
-            point(b.PET_annual),
-            point(b.precip_annual),
-            point(b.deficit_annual),
+        @test point(b.D95_tree) ≈ FT(2.5)
+        ρ_m_liq = LP.ρ_m_liq(earth_param_set)
+        @test point(b.D95_grass) ≈ Canopy.growth_form_d95(
+            point(b.PET_annual) / ρ_m_liq,
+            Canopy.storage_index(
+                point(b.PET_annual),
+                point(b.precip_annual),
+                point(b.deficit_annual),
+            ) / ρ_m_liq,
+            model.a_grass,
+            model.b_grass,
+            model.S_half,
+            model.D95_min,
         )
     end
 end

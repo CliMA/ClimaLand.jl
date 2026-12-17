@@ -27,4 +27,5 @@ ClimaLand.Canopy.compute_steady_state_LAI
 ClimaLand.Canopy.lambertw0
 ClimaLand.Canopy.storage_index
 ClimaLand.Canopy.climate_rooting_depth
+ClimaLand.Canopy.rooting_depth_from_d95
 ```

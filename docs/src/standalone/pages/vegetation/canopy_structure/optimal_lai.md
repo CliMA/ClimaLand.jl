@@ -197,10 +197,10 @@ Trees need water through the dry season and enough productivity to pay for their
 
 ## Climate Rooting Depth
 
-By default (`rooting_depth = ClimateRootingDepth{FT}(toml_dict)`), the rooting depth follows the simulated climate and tree share rather than a map; the CLM map can be prescribed instead (`rooting_depth = clm_rooting_depth(surface_space)`). Roots go deep where the soil must carry the water of the wet season over to the dry season. Ecosystem rooting depths rise with the potential evaporation and are deeper under woody plants than under grasses [SchenkJackson2002](@cite), and deep roots are most common in warm, seasonally dry climates [SchenkJackson2005](@cite). Following the global model of [SchenkJackson2009](@citet), the depth above which 95% of the roots lie, $D_{95}$, of trees and of grasses is
+By default (`rooting_depth = ClimateRootingDepth{FT}(toml_dict)`), the rooting depth follows the simulated climate and tree share rather than a map; the CLM map can be prescribed instead (`rooting_depth = clm_rooting_depth(surface_space)`). Roots go deep where the soil must carry the water of the wet season over to the dry season. Ecosystem rooting depths rise with the potential evaporation and are deeper under woody plants than under grasses [SchenkJackson2002](@cite), and deep roots are most common in warm, seasonally dry climates [SchenkJackson2005](@cite). Following the global model of [SchenkJackson2009](@citet), the depth above which 95% of the roots lie, $D_{95}$, of trees and of grasses relaxes to its value for the climate,
 
 ```math
-D_{95,k} = \max\left(D_{\min},\ \text{PET}_a \left(a_k + b_k \, U\right)\right), \qquad U = \frac{1}{1 + \left(\dfrac{S + 0.001\ \text{m}}{S_{1/2}}\right)^{-6}},
+D_{95,k}^{*} = \max\left(D_{\min},\ \text{PET}_a \left(a_k + b_k \, U\right)\right), \qquad U = \frac{1}{1 + \left(\dfrac{S + 0.001\ \text{m}}{S_{1/2}}\right)^{-6}},
 ```
 
 with $k$ trees or grasses, and the storage index
@@ -214,13 +214,19 @@ the smaller of the dry-season deficit and the wet-season surplus. Here we have:
 - the dry-season deficit, $W_{\mathrm{def}}$ (m yr⁻¹), the yearly sum of the excess of the 30-day PET over the 30-day water input, $\max(\text{PET}_{30} - W_{30},\ 0)$
 - the storage index at which the seasonal term is half its maximum, $S_{1/2}$ (m)
 
-The storage index is small where it is wet all year, as there is no deficit, and in deserts, as there is no surplus to store; it is largest in seasonally dry climates. The tree share weights the depths of trees and grasses, and the depth is capped:
+The storage index is small where it is wet all year, as there is no deficit, and in deserts, as there is no surplus to store; it is largest in seasonally dry climates. Each growth form follows its climate value over its own timescale,
+
+```math
+\frac{dD_{95,k}}{dt} = \frac{D_{95,k}^{*} - D_{95,k}}{\tau_k},
+```
+
+about a decade for trees, which build and keep deep roots over years, and about a year for grasses, which re-root within seasons; the yearly totals behind $D_{95,k}^{*}$ already smooth the climate over $\tau_{\mathrm{long}}$. A run starts from the D95 of the optimal-LAI state, or else from their climate values. The tree share weights the depths of trees and grasses, and the depth is capped:
 
 ```math
 D_{95} = \min\left(f_{\mathrm{tree}} \, D_{95,\mathrm{tree}} + (1 - f_{\mathrm{tree}}) \, D_{95,\mathrm{grass}},\ D_{\max}\right), \qquad d = D_{95} / 3,
 ```
 
-where $d$ is the e-folding depth of the root distribution, $e^{z/d}/d$, above which 95% of the roots lie at $3d$. The tree share is that of the leaf cost: the climate tree share by default, or the prescribed one. The coefficients of trees are those of the savannas and woodlands of Schenk and Jackson (2009). Those of grasses are lower than those of their grasslands, to match the mean $D_{95}$ of 0.9 m of temperate grasslands [SchenkJackson2002](@cite). Both were then scaled, by 0.868 for trees and 1.073 for grasses, to fit the ERA5 latent heat flux of the global long runs. The storage index is a running mean over $\tau_{\mathrm{long}}$, so the depth follows the climate of the last years rather than the seasonal cycle. Roots also follow the water table [Fan2017](@cite), which the model ignores: deeper roots draw on a shallow simulated water table in the dry season.
+where $d$ is the e-folding depth of the root distribution, $e^{z/d}/d$, above which 95% of the roots lie at $3d$. The tree share is that of the leaf cost: the climate tree share by default, or the prescribed one. The coefficients of trees are those of the savannas and woodlands of Schenk and Jackson (2009). Those of grasses are lower than those of their grasslands, to match the mean $D_{95}$ of 0.9 m of temperate grasslands [SchenkJackson2002](@cite). Both were then scaled, by 0.868 for trees and 1.073 for grasses, to fit the ERA5 latent heat flux of the global long runs. Roots also follow the water table [Fan2017](@cite), which the model ignores: deeper roots draw on a shallow simulated water table in the dry season.
 
 ## C3/C4 Competition
 
@@ -281,7 +287,7 @@ so that it tends to $\tau \bar{f}$, the total of $f$ over the window, with $\bar
 | `degree_days`, `warm_days` | $T - T_f$ and 1/day, above freezing | 1 year | growing | Degree-days and number of days above freezing |
 | `maintenance_days` | $Q_{10}^{(T - T_f - 25)/10}$/day, above freezing | 1 year | growing | Maintenance load, $M$ |
 | `deficit_annual` | $\max(\text{PET}_{30} - W_{30},\ 0)$ / 30 days | 1 year | growing | Dry-season water deficit, $W_{\mathrm{def}}$, with a `ClimateRootingDepth` |
-| `storage_index` | $S$ | - | $\tau_{\mathrm{long}}$ | Running mean of the storage index, with a `ClimateRootingDepth` |
+| `D95_tree`, `D95_grass` | - | - | - | D95 of trees and grasses, which relax toward $D_{95,k}^{*}$ over $\tau_k$, with a `ClimateRootingDepth` |
 | `age` | - | - | - | Time since the start of the simulation, $t_{\mathrm{age}}$ |
 
 The diagnostics `a0d`, `a0a`, `a0c3`, `a0c4` and `pra` output `A0_daily`, `A0_annual`, `A0c3_annual`, `A0c4_annual` and `precip_annual` (the latter in m yr⁻¹).
@@ -355,6 +361,8 @@ The climate rooting depth, with the coefficients of trees from Schenk and Jackso
 | Storage index at which the seasonal term is half its maximum | $S_{1/2}$ | `rooting_depth_S_half` | m | 0.3 |
 | Minimum D95 | $D_{\min}$ | `rooting_depth_D95_min` | m | 0.3 |
 | Maximum D95 | $D_{\max}$ | `rooting_depth_D95_max` | m | 10 |
+| Timescale of the D95 of trees | $\tau_{\mathrm{tree}}$ | `rooting_depth_tau_tree` | s | 3.1536e8 (10 years) |
+| Timescale of the D95 of grasses | $\tau_{\mathrm{grass}}$ | `rooting_depth_tau_grass` | s | 3.1536e7 (1 year) |
 
 ## Diagnostic Variables
 

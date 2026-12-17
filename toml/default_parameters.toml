@@ -311,6 +311,18 @@ type = "float"
 description = "Maximum rooting depth D95 (m), the depth above which 95% of the roots lie; a third of it is the e-folding depth, which the 15 m soil column of the global runs resolves."
 tag = "ClimateRootingDepth"
 
+["rooting_depth_tau_tree"]
+value = 3.1536e8
+type = "float"
+description = "Timescale (s) over which the D95 of trees relaxes to its value for the climate of the last years: 10 years, as trees build and keep deep roots over years to decades."
+tag = "ClimateRootingDepth"
+
+["rooting_depth_tau_grass"]
+value = 3.1536e7
+type = "float"
+description = "Timescale (s) over which the D95 of grasses relaxes to its value for the climate of the last years: 1 year, as grasses re-root within seasons."
+tag = "ClimateRootingDepth"
+
 # Prognostic carbon pools
 
 ["carbon_construction_efficiency"]

@@ -120,21 +120,23 @@ Tree share of `ZhouOptimalLAIModel` computed from the simulated climate
 struct ClimateTreeShare end
 
 """
-    ClimateRootingDepth{FT}(a_tree, b_tree, a_grass, b_grass, S_half, D95_min, D95_max)
+    ClimateRootingDepth{FT}(a_tree, b_tree, a_grass, b_grass, S_half, D95_min, D95_max, τ_tree, τ_grass)
     ClimateRootingDepth{FT}(toml_dict)
 
-Rooting depth of `ZhouOptimalLAIModel` computed from the simulated climate and tree
-share (`climate_rooting_depth`) rather than prescribed by a map. The depth D95 above
-which 95% of the roots lie follows the regression of Schenk & Jackson (2009) for two
-growth forms:
+Rooting depth of `ZhouOptimalLAIModel` or `PrescribedBiomassModel` that follows the
+simulated climate and tree share rather than a map. The depth D95 above which 95% of
+the roots lie of each growth form relaxes over its own timescale, `τ_tree` or
+`τ_grass`, to the regression of Schenk & Jackson (2009):
 
-    D95_k = max(D95_min, PET_a (a_k + b_k U)),  U = 1 / (1 + ((S_a + 0.001 m) / S_half)^-6),
+    D95_k* = max(D95_min, PET_a (a_k + b_k U)),  U = 1 / (1 + ((S_a + 0.001 m) / S_half)^-6),
 
 with PET_a the annual potential evaporation (m yr^-1) and S_a the storage index (m) of
-`storage_index`; the D95 of trees and grasses are weighted by the tree share and capped
-at `D95_max`. From `toml_dict`, the parameters are `"rooting_depth_a_tree"`,
-`"rooting_depth_b_tree"`, `"rooting_depth_a_grass"`, `"rooting_depth_b_grass"`,
-`"rooting_depth_S_half"`, `"rooting_depth_D95_min"` and `"rooting_depth_D95_max"`.
+`storage_index` (`growth_form_d95`); the D95 of trees and grasses are weighted by the
+tree share and capped at `D95_max` (`rooting_depth_from_d95`). From `toml_dict`, the
+parameters are `"rooting_depth_a_tree"`, `"rooting_depth_b_tree"`,
+`"rooting_depth_a_grass"`, `"rooting_depth_b_grass"`, `"rooting_depth_S_half"`,
+`"rooting_depth_D95_min"`, `"rooting_depth_D95_max"`, `"rooting_depth_tau_tree"` and
+`"rooting_depth_tau_grass"`.
 
 # References
 Schenk, H. J. & Jackson, R. B. (2009), ISLSCP II Ecosystem Rooting Depths, ORNL DAAC,
@@ -157,6 +159,10 @@ struct ClimateRootingDepth{FT <: AbstractFloat}
     D95_min::FT
     "Maximum D95 (m)"
     D95_max::FT
+    "Timescale over which the D95 of trees relaxes to its climate value (s)"
+    τ_tree::FT
+    "Timescale over which the D95 of grasses relaxes to its climate value (s)"
+    τ_grass::FT
 end
 
 ClimateRootingDepth{FT}(toml_dict::CP.ParamDict) where {FT <: AbstractFloat} =
@@ -168,6 +174,8 @@ ClimateRootingDepth{FT}(toml_dict::CP.ParamDict) where {FT <: AbstractFloat} =
         toml_dict["rooting_depth_S_half"],
         toml_dict["rooting_depth_D95_min"],
         toml_dict["rooting_depth_D95_max"],
+        toml_dict["rooting_depth_tau_tree"],
+        toml_dict["rooting_depth_tau_grass"],
     )
 
 Base.broadcastable(x::ClimateRootingDepth) = tuple(x)
@@ -198,18 +206,33 @@ function growth_form_d95(PET_a, S, a, b, S_half, D95_min)
 end
 
 """
+    rooting_depth_from_d95(D95_tree, D95_grass, tree_share, model::ClimateRootingDepth)
+
+E-folding rooting depth (m) of `root_distribution`, D95/3, with D95 the
+tree-share-weighted D95 (m) of trees and grasses, capped at `model.D95_max`.
+"""
+function rooting_depth_from_d95(
+    D95_tree,
+    D95_grass,
+    tree_share,
+    model::ClimateRootingDepth,
+)
+    D95 = tree_share * D95_tree + (1 - tree_share) * D95_grass
+    return min(D95, model.D95_max) / 3
+end
+
+"""
     climate_rooting_depth(PET_a, S, tree_share, model::ClimateRootingDepth)
 
-E-folding rooting depth (m) of `root_distribution`, D95/3, for the annual potential
-evaporation `PET_a` (m yr^-1), the storage index `S` (m) and the tree share, with D95
-the tree-share-weighted D95 of trees and grasses, capped at `model.D95_max`.
+E-folding rooting depth (m) of `root_distribution` at equilibrium with the annual
+potential evaporation `PET_a` (m yr^-1), the storage index `S` (m) and the tree share:
+`rooting_depth_from_d95` of the D95 of trees and grasses of `growth_form_d95`.
 """
 function climate_rooting_depth(PET_a, S, tree_share, model::ClimateRootingDepth)
-    (; a_tree, b_tree, a_grass, b_grass, S_half, D95_min, D95_max) = model
+    (; a_tree, b_tree, a_grass, b_grass, S_half, D95_min) = model
     D95_tree = growth_form_d95(PET_a, S, a_tree, b_tree, S_half, D95_min)
     D95_grass = growth_form_d95(PET_a, S, a_grass, b_grass, S_half, D95_min)
-    D95 = tree_share * D95_tree + (1 - tree_share) * D95_grass
-    return min(D95, D95_max) / 3
+    return rooting_depth_from_d95(D95_tree, D95_grass, tree_share, model)
 end
 
 """

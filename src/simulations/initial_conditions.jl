@@ -637,7 +637,13 @@ function set_canopy_component_initial_conditions!(
                 Y.canopy.biomass.PET_annual .* FT(30 / 365)
         )
     end
-    set_rooting_depth_initial_conditions!(Y, model.rooting_depth, state_path)
+    set_rooting_depth_initial_conditions!(
+        Y,
+        model.rooting_depth,
+        state_path,
+        LP.ρ_m_liq(canopy.earth_param_set),
+        t0,
+    )
     return nothing
 end
 
@@ -703,19 +709,22 @@ set_canopy_component_initial_conditions!(
 ) = set_prescribed_rooting_depth_initial_conditions!(
     Y,
     model,
-    model.rooting_depth;
+    model.rooting_depth,
+    canopy;
     kwargs...,
 )
 set_prescribed_rooting_depth_initial_conditions!(
     Y,
     model,
-    rooting_depth;
+    rooting_depth,
+    canopy;
     kwargs...,
 ) = nothing
 function set_prescribed_rooting_depth_initial_conditions!(
     Y,
     model,
-    rooting_depth::ClimaLand.Canopy.ClimateRootingDepth{FT};
+    rooting_depth::ClimaLand.Canopy.ClimateRootingDepth{FT},
+    canopy;
     state_path = ClimaLand.Artifacts.optimal_lai_state_path(;
         context = ClimaComms.context(axes(Y.canopy.biomass.age)),
     ),
@@ -747,41 +756,63 @@ function set_prescribed_rooting_depth_initial_conditions!(
         read_optimal_lai_state!(Y, model, state_path, t0)
     :water_30d in names || (b.water_30d .= b.precip_annual .* FT(30 / 365))
     :PET_30d in names || (b.PET_30d .= b.PET_annual .* FT(30 / 365))
-    set_rooting_depth_initial_conditions!(Y, rooting_depth, state_path)
+    set_rooting_depth_initial_conditions!(
+        Y,
+        rooting_depth,
+        state_path,
+        LP.ρ_m_liq(canopy.earth_param_set),
+        t0,
+    )
     return nothing
 end
 
 """
-    set_rooting_depth_initial_conditions!(Y, rooting_depth, state_path)
+    set_rooting_depth_initial_conditions!(Y, rooting_depth, state_path, ρ_m_liq, t0)
 
-With a `ClimateRootingDepth`, sets the time integrated variables of the rooting depth
-that the optimal-LAI state at `state_path` does not hold, once the other variables of
-the biomass model are set: the yearly dry-season deficit `deficit_annual` sums the monthly
+With a `ClimateRootingDepth`, sets the time integrated variables of the rooting depth,
+once the other variables of the biomass model are set. Unless the optimal-LAI state at
+`state_path` holds it, the yearly dry-season deficit `deficit_annual` sums the monthly
 30-day deficits `max(PET_30d - water_30d, 0)` of the state, scaled to 365 days, or,
 without them, is the annual deficit `max(PET_annual - precip_annual, 0)`, a lower
-bound; the lagged `storage_index` starts at the storage index of the yearly totals. A
-prescribed depth needs nothing.
+bound. The D95 of trees and grasses, `D95_tree` and `D95_grass`, are those of the state,
+read at the date of the initial time `t0`, where it has them, and elsewhere their
+values for the yearly totals (`growth_form_d95`, `storage_index`), with `ρ_m_liq` the
+molar density of liquid water (mol m^-3). A prescribed depth needs nothing.
 """
-set_rooting_depth_initial_conditions!(Y, rooting_depth, state_path) = nothing
+set_rooting_depth_initial_conditions!(
+    Y,
+    rooting_depth,
+    state_path,
+    ρ_m_liq,
+    t0,
+) = nothing
 function set_rooting_depth_initial_conditions!(
     Y,
-    ::ClimaLand.Canopy.ClimateRootingDepth{FT},
+    model::ClimaLand.Canopy.ClimateRootingDepth{FT},
     state_path,
+    ρ_m_liq,
+    t0,
 ) where {FT}
     b = Y.canopy.biomass
+    surface_space = axes(b.deficit_annual)
     in_state, dates =
         isnothing(state_path) ? ((), nothing) :
         NCDataset(state_path) do ds
             filter(
                 n -> haskey(ds, n),
-                ("deficit_annual", "storage_index", "PET_30d", "water_30d"),
+                (
+                    "deficit_annual",
+                    "D95_tree",
+                    "D95_grass",
+                    "PET_30d",
+                    "water_30d",
+                ),
             ),
             haskey(ds, "time") ? ds["time"][:] : nothing
         end
     if !("deficit_annual" in in_state)
         @. b.deficit_annual = max(b.PET_annual - b.precip_annual, zero(FT))
         if "PET_30d" in in_state && "water_30d" in in_state && !isnothing(dates)
-            surface_space = axes(b.deficit_annual)
             deficit = ClimaCore.Fields.zeros(surface_space)
             for d in dates
                 at = DateTime(year(d), month(d), day(d))
@@ -806,12 +837,31 @@ function set_rooting_depth_initial_conditions!(
                 ifelse(isnan(deficit), b.deficit_annual, deficit * scale)
         end
     end
-    if !("storage_index" in in_state)
-        @. b.storage_index = ClimaLand.Canopy.storage_index(
+    (; a_tree, b_tree, a_grass, b_grass, S_half, D95_min) = model
+    PET_a = @. lazy(b.PET_annual / ρ_m_liq)
+    S = @. lazy(
+        ClimaLand.Canopy.storage_index(
             b.PET_annual,
             b.precip_annual,
             b.deficit_annual,
-        )
+        ) / ρ_m_liq,
+    )
+    start_date = isnothing(dates) ? nothing : date(t0)
+    for (name, a, b_U) in
+        (("D95_tree", a_tree, b_tree), ("D95_grass", a_grass, b_grass))
+        field = getproperty(b, Symbol(name))
+        @. field =
+            ClimaLand.Canopy.growth_form_d95(PET_a, S, a, b_U, S_half, D95_min)
+        if name in in_state
+            state = read_optimal_lai_state(
+                state_path,
+                name,
+                surface_space,
+                dates,
+                start_date,
+            )
+            @. field = ifelse(isnan(state), field, state)
+        end
     end
     return nothing
 end
