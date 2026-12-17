@@ -193,7 +193,7 @@ where we have:
 - the seasonal maximum LAI that a C3 tree canopy would reach, $L_{\mathrm{tree}}$ (m² m⁻²): $\text{LAI}_{\max}$ of a pure C3 canopy ($f_{\mathrm{C3}} = 1$), with the leaf cost of trees, $z_{\mathrm{tree}}$, scaled by the season (see Leaf Cost)
 - the number of dry months of the growing season, $n_{\mathrm{dry}}$, and its mean air temperature, $T_{\mathrm{gs}}$ (°C), see Growing-Season Climate
 
-Trees need water through the dry season and enough productivity to pay for their canopy; grasses take over where the dry season is long. The coefficients, with the leaf costs, the maintenance share, $\sigma$ and the tree leaf retention, were calibrated in an offline emulator of the model (226 natural-vegetation points of a global 8° grid, 2008 ERA5) against MODIS LAI and the tree share of the natural vegetation in the CLM5 surface data. Nothing in $f_{\mathrm{tree}}$ depends on the simulated LAI, so there is no feedback through the leaf cost. In this mode, $f_{\mathrm{tree}}$ is also the tree share of the C3/C4 competition.
+Trees need water through the dry season and enough productivity to pay for their canopy; grasses take over where the dry season is long. The coefficients, with the leaf costs, the maintenance share, $\sigma$ and the tree leaf retention, were calibrated in an offline emulator of the model (226 natural-vegetation points of a global 8° grid, 2008 ERA5) against MODIS LAI and the tree share of the natural vegetation in the CLM5 surface data. The leaf costs, the maintenance share, $\sigma$ and $f_{0,\max}$ were then retuned against the global long runs (ERA5 energy fluxes, carbon fluxes and LAI) with the perched water table. Nothing in $f_{\mathrm{tree}}$ depends on the simulated LAI, so there is no feedback through the leaf cost. In this mode, $f_{\mathrm{tree}}$ is also the tree share of the C3/C4 competition.
 
 ## Climate Rooting Depth
 
@@ -305,13 +305,13 @@ The default values are in `toml/default_parameters.toml`.
 | Parameter | Symbol | Name in TOML | Unit | Default |
 | :--- | :---: | :--- | :---: | :---: |
 | Light extinction coefficient | $k$ | `optimal_lai_k` | - | 0.5 |
-| Unit cost of tree leaves, for a year-round season at 25 °C | $z_{\mathrm{tree}}$ | `optimal_lai_z_tree` | mol CO₂ m⁻² yr⁻¹ | 9.92 |
-| Unit cost of grass leaves, for a year-round season at 25 °C | $z_{\mathrm{grass}}$ | `optimal_lai_z_grass` | mol CO₂ m⁻² yr⁻¹ | 154 |
-| Maintenance share of the leaf cost (the rest, $1 - f_m$, is construction) | $f_m$ | `optimal_lai_maintenance_share` | - | 0.43 |
+| Unit cost of tree leaves, for a year-round season at 25 °C | $z_{\mathrm{tree}}$ | `optimal_lai_z_tree` | mol CO₂ m⁻² yr⁻¹ | 7.89 |
+| Unit cost of grass leaves, for a year-round season at 25 °C | $z_{\mathrm{grass}}$ | `optimal_lai_z_grass` | mol CO₂ m⁻² yr⁻¹ | 163 |
+| Maintenance share of the leaf cost (the rest, $1 - f_m$, is construction) | $f_m$ | `optimal_lai_maintenance_share` | - | 0.33 |
 | Temperature sensitivity of leaf maintenance | $Q_{10}$ | `optimal_lai_maintenance_q10` | - | 2 |
-| Ratio of the yearly sum of LAI to that of a square wave holding $\text{LAI}_{\max}$ over the growing season | $\sigma$ | `optimal_lai_sigma` | - | 1.09 |
+| Ratio of the yearly sum of LAI to that of a square wave holding $\text{LAI}_{\max}$ over the growing season | $\sigma$ | `optimal_lai_sigma` | - | 1.03 |
 | Smoothing factor, the inverse of the response time of LAI in days (about 5 days) | $\alpha$ | `optimal_lai_alpha` | - | 0.202 |
-| Fraction of the precipitation available for transpiration at the energy–water transition | $f_{0,\max}$ | `optimal_lai_f0_max` | - | 0.65 |
+| Fraction of the precipitation available for transpiration at the energy–water transition | $f_{0,\max}$ | `optimal_lai_f0_max` | - | 0.724 |
 | Fraction of $\text{LAI}_{\max}$ that trees keep through the unfavourable season | $f_r$ | `optimal_lai_tree_retention` | - | 0.5 |
 | Smoothing timescale of the yearly running totals (2 years) | $\tau_{\mathrm{long}}$ | `optimal_lai_tau_long_term` | s | 6.3072 × 10⁷ |
 

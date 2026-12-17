@@ -28,13 +28,13 @@ import ClimaUtilities.TimeManager: ITime
             @test params.tau_long_term isa FT
 
             # Check expected values from default_parameters.toml, calibrated against
-            # MODIS LAI
+            # MODIS LAI and the global long runs
             @test params.k ≈ FT(0.5)
-            @test params.z_tree ≈ FT(9.92)
-            @test params.z_grass ≈ FT(154)
-            @test params.sigma ≈ FT(1.09)
+            @test params.z_tree ≈ FT(7.89)
+            @test params.z_grass ≈ FT(163)
+            @test params.sigma ≈ FT(1.03)
             @test params.alpha ≈ FT(0.202)  # ~15 days of memory
-            @test params.f0_max ≈ FT(0.65)
+            @test params.f0_max ≈ FT(0.724)
             @test params.tau_long_term ≈ FT(6.3072e7)  # 2 years
 
             # Lavergne et al. (2022) C3/C4 logistic and tree-cover coefficients
@@ -52,7 +52,7 @@ import ClimaUtilities.TimeManager: ITime
             @test params.tree_b_temp ≈ FT(0.0917)
             @test params.tree_retention ≈ FT(0.5)
             # season-scaled leaf cost
-            @test params.maintenance_share ≈ FT(0.43)
+            @test params.maintenance_share ≈ FT(0.33)
             @test params.maintenance_q10 ≈ FT(2)
 
             @test eltype(params) == FT
