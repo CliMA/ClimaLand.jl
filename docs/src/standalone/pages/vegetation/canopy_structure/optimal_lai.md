@@ -197,7 +197,7 @@ Trees need water through the dry season and enough productivity to pay for their
 
 ## Climate Rooting Depth
 
-The rooting depth can follow the simulated climate and tree share rather than the CLM map (`rooting_depth = ClimateRootingDepth{FT}(toml_dict)`). Roots go deep where the soil must carry the water of the wet season over to the dry season. Ecosystem rooting depths rise with the potential evaporation and are deeper under woody plants than under grasses [SchenkJackson2002](@cite), and deep roots are most common in warm, seasonally dry climates [SchenkJackson2005](@cite). Following the global model of [SchenkJackson2009](@citet), the depth above which 95% of the roots lie, $D_{95}$, of trees and of grasses is
+By default (`rooting_depth = ClimateRootingDepth{FT}(toml_dict)`), the rooting depth follows the simulated climate and tree share rather than a map; the CLM map can be prescribed instead (`rooting_depth = clm_rooting_depth(surface_space)`). Roots go deep where the soil must carry the water of the wet season over to the dry season. Ecosystem rooting depths rise with the potential evaporation and are deeper under woody plants than under grasses [SchenkJackson2002](@cite), and deep roots are most common in warm, seasonally dry climates [SchenkJackson2005](@cite). Following the global model of [SchenkJackson2009](@citet), the depth above which 95% of the roots lie, $D_{95}$, of trees and of grasses is
 
 ```math
 D_{95,k} = \max\left(D_{\min},\ \text{PET}_a \left(a_k + b_k \, U\right)\right), \qquad U = \frac{1}{1 + \left(\dfrac{S + 0.001\ \text{m}}{S_{1/2}}\right)^{-6}},

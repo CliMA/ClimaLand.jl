@@ -91,6 +91,9 @@ for FT in (Float32, Float64)
         @test Canopy.get_rooting_depth(p, wrapped) == FT(1.7)
         @test Canopy.initial_rooting_depth(mapped) == FT(0.5)
         @test Canopy.initial_rooting_depth(wrapped) ≈ model.D95_min / 3
+        # the climate depth is the default
+        @test Canopy.ZhouOptimalLAIModel{FT}(pt, toml_dict).rooting_depth isa
+              Canopy.ClimateRootingDepth{FT}
     end
 
     @testset "A canopy with a ClimateRootingDepth, FT = $FT" begin
@@ -179,7 +182,11 @@ for FT in (Float32, Float64)
             pt,
             forcing,
             toml_dict;
-            biomass = Canopy.ZhouOptimalLAIModel{FT}(pt, toml_dict),
+            biomass = Canopy.ZhouOptimalLAIModel{FT}(
+                pt,
+                toml_dict;
+                rooting_depth = FT(0.5),
+            ),
         )
         mapped_diagnostics = String[]
         ClimaLand.Diagnostics.add_diagnostics!(
