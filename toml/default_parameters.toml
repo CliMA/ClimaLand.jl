@@ -270,27 +270,27 @@ tag = "OptimalLAIModel"
 
 # Climate rooting depth of the optimal-LAI model (ClimateRootingDepth)
 ["rooting_depth_a_tree"]
-value = 1.224
+value = 1.062
 type = "float"
-description = "Factor of the annual potential evaporation (m/yr) in the rooting depth D95 of trees (yr): D95 = PET_a (a + b U(S)). Schenk & Jackson (2009), savannas and woodlands; bounds 0.8-1.6."
+description = "Factor of the annual potential evaporation (m/yr) in the rooting depth D95 of trees (yr): D95 = PET_a (a + b U(S)). Schenk & Jackson (2009), savannas and woodlands; bounds 0.8-1.6. Retuned against the global long-run leaderboard (ERA5 energy fluxes, carbon fluxes and LAI) with the perched water table."
 tag = "ClimateRootingDepth"
 
 ["rooting_depth_b_tree"]
-value = 1.103
+value = 0.957
 type = "float"
-description = "Factor of the annual potential evaporation (m/yr) in the D95 of trees at a large storage index (yr). Schenk & Jackson (2009), savannas and woodlands; bounds 0.5-2.5."
+description = "Factor of the annual potential evaporation (m/yr) in the D95 of trees at a large storage index (yr). Schenk & Jackson (2009), savannas and woodlands; bounds 0.5-2.5. Retuned against the global long-run leaderboard (ERA5 energy fluxes, carbon fluxes and LAI) with the perched water table."
 tag = "ClimateRootingDepth"
 
 ["rooting_depth_a_grass"]
-value = 0.4
+value = 0.429
 type = "float"
-description = "Factor of the annual potential evaporation (m/yr) in the D95 of grasses (yr). Lowered from 0.782 (Schenk & Jackson 2009, grasslands) to match the median field rooting depths of grasses (RSIP, Tumber-Davila et al. 2022); bounds 0.3-0.8."
+description = "Factor of the annual potential evaporation (m/yr) in the D95 of grasses (yr). Lowered from 0.782 (Schenk & Jackson 2009, grasslands) to match the median field rooting depths of grasses (RSIP, Tumber-Davila et al. 2022); bounds 0.3-0.8. Retuned against the global long-run leaderboard (ERA5 energy fluxes, carbon fluxes and LAI) with the perched water table."
 tag = "ClimateRootingDepth"
 
 ["rooting_depth_b_grass"]
-value = 0.5
+value = 0.536
 type = "float"
-description = "Factor of the annual potential evaporation (m/yr) in the D95 of grasses at a large storage index (yr). Lowered from 1.367 (Schenk & Jackson 2009, grasslands) to match the field rooting depths of grasses (RSIP, Tumber-Davila et al. 2022); bounds 0-1.4."
+description = "Factor of the annual potential evaporation (m/yr) in the D95 of grasses at a large storage index (yr). Lowered from 1.367 (Schenk & Jackson 2009, grasslands) to match the field rooting depths of grasses (RSIP, Tumber-Davila et al. 2022); bounds 0-1.4. Retuned against the global long-run leaderboard (ERA5 energy fluxes, carbon fluxes and LAI) with the perched water table."
 tag = "ClimateRootingDepth"
 
 ["rooting_depth_S_half"]

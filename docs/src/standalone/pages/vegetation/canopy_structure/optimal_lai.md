@@ -220,7 +220,7 @@ The storage index is small where it is wet all year, as there is no deficit, and
 D_{95} = \min\left(f_{\mathrm{tree}} \, D_{95,\mathrm{tree}} + (1 - f_{\mathrm{tree}}) \, D_{95,\mathrm{grass}},\ D_{\max}\right), \qquad d = D_{95} / 3,
 ```
 
-where $d$ is the e-folding depth of the root distribution, $e^{z/d}/d$, above which 95% of the roots lie at $3d$. The tree share is that of the leaf cost: the climate tree share by default, or the prescribed one. The coefficients of trees are those of the savannas and woodlands of Schenk and Jackson (2009). Those of grasses are lower than those of their grasslands, to match the mean $D_{95}$ of 0.9 m of temperate grasslands [SchenkJackson2002](@cite). The storage index is a running mean over $\tau_{\mathrm{long}}$, so the depth follows the climate of the last years rather than the seasonal cycle. Roots also follow the water table [Fan2017](@cite), which the model ignores: deeper roots draw on a shallow simulated water table in the dry season.
+where $d$ is the e-folding depth of the root distribution, $e^{z/d}/d$, above which 95% of the roots lie at $3d$. The tree share is that of the leaf cost: the climate tree share by default, or the prescribed one. The coefficients of trees are those of the savannas and woodlands of Schenk and Jackson (2009). Those of grasses are lower than those of their grasslands, to match the mean $D_{95}$ of 0.9 m of temperate grasslands [SchenkJackson2002](@cite). Both were then scaled, by 0.868 for trees and 1.073 for grasses, to fit the ERA5 latent heat flux of the global long runs. The storage index is a running mean over $\tau_{\mathrm{long}}$, so the depth follows the climate of the last years rather than the seasonal cycle. Roots also follow the water table [Fan2017](@cite), which the model ignores: deeper roots draw on a shallow simulated water table in the dry season.
 
 ## C3/C4 Competition
 
@@ -344,14 +344,14 @@ The C3/C4 competition, with the coefficients fitted by Lavergne et al. (2022) an
 | Offset of the tree-cover relation, so that the cover vanishes below a threshold GPP | $c_{tc}$ | `optimal_lai_tc_c` | - | -7.72 |
 | C3 GPP at canopy closure | $g_{\mathrm{ref}}$ | `optimal_lai_tc_gpp_ref` | kg C m⁻² yr⁻¹ | 2.8 |
 
-The climate rooting depth, with the coefficients of trees from Schenk and Jackson (2009):
+The climate rooting depth, with the coefficients of trees from Schenk and Jackson (2009) scaled to fit the global latent heat flux:
 
 | Parameter | Symbol | Name in TOML | Unit | Default |
 | :--- | :---: | :--- | :---: | :---: |
-| Factor of the annual PET in the D95 of trees | $a_{\mathrm{tree}}$ | `rooting_depth_a_tree` | yr | 1.224 |
-| Factor of the annual PET in the D95 of trees at a large storage index | $b_{\mathrm{tree}}$ | `rooting_depth_b_tree` | yr | 1.103 |
-| Factor of the annual PET in the D95 of grasses | $a_{\mathrm{grass}}$ | `rooting_depth_a_grass` | yr | 0.4 |
-| Factor of the annual PET in the D95 of grasses at a large storage index | $b_{\mathrm{grass}}$ | `rooting_depth_b_grass` | yr | 0.5 |
+| Factor of the annual PET in the D95 of trees | $a_{\mathrm{tree}}$ | `rooting_depth_a_tree` | yr | 1.062 |
+| Factor of the annual PET in the D95 of trees at a large storage index | $b_{\mathrm{tree}}$ | `rooting_depth_b_tree` | yr | 0.957 |
+| Factor of the annual PET in the D95 of grasses | $a_{\mathrm{grass}}$ | `rooting_depth_a_grass` | yr | 0.429 |
+| Factor of the annual PET in the D95 of grasses at a large storage index | $b_{\mathrm{grass}}$ | `rooting_depth_b_grass` | yr | 0.536 |
 | Storage index at which the seasonal term is half its maximum | $S_{1/2}$ | `rooting_depth_S_half` | m | 0.3 |
 | Minimum D95 | $D_{\min}$ | `rooting_depth_D95_min` | m | 0.3 |
 | Maximum D95 | $D_{\max}$ | `rooting_depth_D95_max` | m | 10 |

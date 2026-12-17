@@ -17,10 +17,10 @@ for FT in (Float32, Float64)
     model = Canopy.ClimateRootingDepth{FT}(toml_dict)
 
     @testset "ClimateRootingDepth parameters, FT = $FT" begin
-        @test model.a_tree == FT(1.224)
-        @test model.b_tree == FT(1.103)
-        @test model.a_grass == FT(0.4)
-        @test model.b_grass == FT(0.5)
+        @test model.a_tree == FT(1.062)
+        @test model.b_tree == FT(0.957)
+        @test model.a_grass == FT(0.429)
+        @test model.b_grass == FT(0.536)
         @test model.S_half == FT(0.3)
         @test model.D95_min == FT(0.3)
         @test model.D95_max == FT(10)
@@ -43,12 +43,12 @@ for FT in (Float32, Float64)
         d(PET, S, tree) =
             Canopy.climate_rooting_depth(FT(PET), FT(S), FT(tree), model)
         # without a seasonal store, D95 = PET_a a of the growth form
-        @test d(1, 0, 1) ≈ FT(1.224 / 3) rtol = 1e-3
-        @test d(1, 0, 0) ≈ FT(0.4 / 3) rtol = 1e-3
-        # Schenk & Jackson (2009), savanna trees: D95 2.67 m at PET_a 1.5 m, S 0.3 m
-        @test 3 * d(1.5, 0.3, 1) ≈ FT(2.67) rtol = 1e-2
+        @test d(1, 0, 1) ≈ FT(1.062 / 3) rtol = 1e-3
+        @test d(1, 0, 0) ≈ FT(0.429 / 3) rtol = 1e-3
+        # savanna trees at PET_a 1.5 m, S 0.3 m: D95 2.31 m (Schenk & Jackson 2009: 2.67 m)
+        @test 3 * d(1.5, 0.3, 1) ≈ FT(2.31) rtol = 1e-2
         # a large store adds b PET_a
-        @test 3 * d(1, 2, 1) ≈ FT(1.224 + 1.103) rtol = 1e-3
+        @test 3 * d(1, 2, 1) ≈ FT(1.062 + 0.957) rtol = 1e-3
         # deeper with a larger store, for trees than grasses, and linear in the share
         @test d(1.5, 0.4, 0.5) > d(1.5, 0.2, 0.5)
         @test d(1.5, 0.3, 1) > d(1.5, 0.3, 0)
