@@ -15,6 +15,8 @@ main
   `canopy_interception_maximum_wet_fraction`, 0.05 as in CLM5). With interception, the
   temperature derivatives of the canopy fluxes in the implicit step are finite
   differences, which include the stability dependence of the aerodynamic conductance.
+  `experiments/long_runs/snowy_land_pmodel.jl` turns interception on with the prescribed
+  (MODIS) LAI.
 - ![][badge-🔥behavioralΔ] Add perched water table; change runoff parameters; start from fresh set of spun up IC
   PR [#2009](https://github.com/CliMA/ClimaLand.jl/pull/2009)
 - ![][badge-🔥behavioralΔ] `make_set_initial_state_from_era5land` now sets the

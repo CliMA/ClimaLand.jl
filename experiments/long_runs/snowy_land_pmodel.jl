@@ -131,6 +131,10 @@ function setup_model(
             domain,
             Δt;
             prognostic_land_components,
+            interception = ClimaLand.Canopy.CanopyInterceptionModel{FT}(
+                toml_dict,
+                Δt,
+            ),
             conservation,
         )
     end
