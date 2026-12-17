@@ -35,9 +35,9 @@ for FT in (Float32, Float64)
         α_snow = Snow.ConstantAlbedoModel(FT(0.8))
         scf = Snow.WuWuSnowCoverFractionModel(
             FT(0.106),
-            FT(1.81),
+            FT(1.29),
             FT(0.08),
-            FT(1.77),
+            FT(1.25),
             FT(1),
             FT(1),
         )

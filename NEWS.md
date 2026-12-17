@@ -8,7 +8,11 @@ main
   rises with the annual potential evaporation and the storage index of Schenk and Jackson
   (2009), weighted by the tree share. Pass
   `rooting_depth = clm_rooting_depth(surface_space)` for the CLM map. Prescribed-LAI models
-  are unchanged. New diagnostic `rootd`.
+  keep their rooting depth. New diagnostic `rootd`. Retune, against the global long-run
+  leaderboard with the perched water table, the optimal-LAI and root respiration parameters,
+  the rooting-depth coefficients, and parameters shared with prescribed LAI (soil CO2,
+  moisture stress, dry soil layer, soil and canopy roughness, leaf drag, snow albedo and cover,
+  and the new `emissivity_bare_soil` entry, 0.914).
   PR [#2008](https://github.com/CliMA/ClimaLand.jl/pull/2008)
 - ![][badge-🔥behavioralΔ] Add perched water table; change runoff parameters; start from fresh set of spun up IC
   PR [#2009](https://github.com/CliMA/ClimaLand.jl/pull/2009)

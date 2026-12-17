@@ -18,9 +18,9 @@ tag = "EnvBeerLambert"
 
 # Moisture stress models
 [moisture_stress_c]
-value = 0.759
+value = 0.881
 type = "float"
-description = "unitless. Calibrated against ERA5 surface fluxes and GOSIF GPP."
+description = "unitless. Calibrated against ERA5 surface fluxes and GOSIF GPP. Retuned against the global long-run leaderboard (ERA5 energy fluxes, carbon fluxes and LAI) with the perched water table."
 tag = "SoilMoistureStress"
 
 [wilting_potential]
@@ -455,15 +455,15 @@ tag = "PlantHydraulicsParameters"
 # ZenithAngleAlbedoModel parameters
 
 ["alpha_0"]
-value = 0.59
+value = 0.678
 type = "float"
-description = "Free parameter controlling the minimum snow albedo"
+description = "Free parameter controlling the minimum snow albedo. Retuned against the global long-run leaderboard (ERA5 energy fluxes, carbon fluxes and LAI) with the perched water table."
 tag = "ZenithAngleAlbedoModel"
 
 ["delta_alpha"]
-value = 0.40
+value = 0.296
 type = "float"
-description = "Free parameter controlling the snow albedo when θs = 90∘"
+description = "Free parameter controlling the snow albedo when θs = 90∘. Retuned against the global long-run leaderboard (ERA5 energy fluxes, carbon fluxes and LAI) with the perched water table."
 tag = "ZenithAngleAlbedoModel"
 
 ["k"]
@@ -558,9 +558,9 @@ description = "Free parameter controlling the snow cover scaling change with res
 tag = "WuWuSnowCoverFractionModel"
 
 ["beta_0"]
-value = 1.77
+value = 1.25
 type = "float"
-description = "he value of β_scf at 1.5∘ horizontal resolution (unitless)"
+description = "The value of β_scf at 1.5∘ horizontal resolution (unitless). Retuned against the global long-run leaderboard (ERA5 energy fluxes, carbon fluxes and LAI) with the perched water table."
 tag = "WuWuSnowCoverFractionModel"
 
 ["beta_min"]
@@ -974,9 +974,9 @@ description = "Ratio of the canopy momentum roughness length z_0m to the canopy 
 tag = "MoninObukhovCanopyFluxes"
 
 ["canopy_z_0b_coeff"]
-value = 0.00157
+value = 0.00257
 type = "float"
-description = "Ratio of the canopy scalar (heat and vapor) roughness length z_0b to the canopy height (unitless); z_0b = coeff * height + canopy_z_0min. The excess resistance to scalar transfer that a scalar roughness length below z_0m would represent (kB^-1, Brutsaert 1982, Ch. 5) is carried instead by the leaf boundary layer conductance leaf_Cd * u_star * PAI between the plant surfaces and the canopy air, in series with the aerodynamic conductance from the canopy air to the atmosphere. Calibrated against ERA5 surface fluxes and GOSIF GPP."
+description = "Ratio of the canopy scalar (heat and vapor) roughness length z_0b to the canopy height (unitless); z_0b = coeff * height + canopy_z_0min. The excess resistance to scalar transfer that a scalar roughness length below z_0m would represent (kB^-1, Brutsaert 1982, Ch. 5) is carried instead by the leaf boundary layer conductance leaf_Cd * u_star * PAI between the plant surfaces and the canopy air, in series with the aerodynamic conductance from the canopy air to the atmosphere. Calibrated against ERA5 surface fluxes and GOSIF GPP. Retuned against the global long-run leaderboard (ERA5 energy fluxes, carbon fluxes and LAI) with the perched water table."
 tag = "MoninObukhovCanopyFluxes"
 
 ["canopy_d_coeff"]
@@ -986,9 +986,9 @@ description = "Ratio of the canopy displacement height to the canopy height (uni
 tag = "MoninObukhovCanopyFluxes"
 
 ["leaf_Cd"]
-value = 1.17
+value = 1.54
 type = "float"
-description = "Leaf boundary layer conductance per unit plant area index and per unit friction velocity (unitless); the conductance between the plant surfaces and the canopy air is Cd * u_star * PAI (m/s), in series with the aerodynamic conductance from the canopy air to the atmosphere. The laminar leaf boundary layer conductance C_v (u_star / d_leaf)^(1/2), with C_v = 0.01 m s^(-1/2) and leaf dimension d_leaf = 0.04 m at u_star = 0.5 m/s, gives 0.07; Choudhury and Monteith 1988; Jones 2014, Ch. 3. Calibrated against ERA5 surface fluxes and GOSIF GPP."
+description = "Leaf boundary layer conductance per unit plant area index and per unit friction velocity (unitless); the conductance between the plant surfaces and the canopy air is Cd * u_star * PAI (m/s), in series with the aerodynamic conductance from the canopy air to the atmosphere. The laminar leaf boundary layer conductance C_v (u_star / d_leaf)^(1/2), with C_v = 0.01 m s^(-1/2) and leaf dimension d_leaf = 0.04 m at u_star = 0.5 m/s, gives 0.07; Choudhury and Monteith 1988; Jones 2014, Ch. 3. Calibrated against ERA5 surface fluxes and GOSIF GPP. Retuned against the global long-run leaderboard (ERA5 energy fluxes, carbon fluxes and LAI) with the perched water table."
 tag = "MoninObukhovCanopyFluxes"
 
 ["canopy_subcanopy_wind_extinction_coefficient"]
@@ -1024,9 +1024,9 @@ description = "Diffusivity of soil C substrate in liquid (unitless)"
 tag = "SoilCO2Parameters"
 
 ["soilCO2_reference_rate"]
-value = 1.273e-6
+value = 9.89e-7
 type = "float"
-description = "Maximum respiration rate at soilCO2_reference_temperature for DAMM model (kg C m⁻³ s⁻¹), at the surface (see soilCO2_decomposition_efolding_depth). Centered Arrhenius: Vmax = V_ref * exp(-Ea/R * (1/T - 1/T_ref))"
+description = "Maximum respiration rate at soilCO2_reference_temperature for DAMM model (kg C m⁻³ s⁻¹), at the surface (see soilCO2_decomposition_efolding_depth). Centered Arrhenius: Vmax = V_ref * exp(-Ea/R * (1/T - 1/T_ref)). Retuned against the global long-run leaderboard (ERA5 energy fluxes, carbon fluxes and LAI) with the perched water table."
 tag = "SoilCO2Parameters"
 
 ["soilCO2_decomposition_efolding_depth"]
@@ -1048,9 +1048,9 @@ description = "Activation energy for DAMM model (J mol⁻¹)"
 tag = "SoilCO2Parameters"
 
 ["michaelis_constant"]
-value = 0.70
+value = 0.773
 type = "float"
-description = "Michaelis constant for substrate (kg C m⁻³)"
+description = "Michaelis constant for substrate (kg C m⁻³). Retuned against the global long-run leaderboard (ERA5 energy fluxes, carbon fluxes and LAI) with the perched water table."
 tag = "SoilCO2Parameters"
 
 ["O2_michaelis_constant"]
@@ -1127,16 +1127,22 @@ tag = "SoilCO2Parameters"
 
 # Soil Parameters
 ["maximum_dry_soil_layer_depth"]
-value = 0.00296
+value = 0.00646
 type = "float"
-description = "Maximum depth of the dry soil layer that can develop under evaporation (m); Shokri and Or (2011), DOI: 10.1029/2010WR010284. Calibrated against ERA5 surface fluxes and GOSIF GPP."
+description = "Maximum depth of the dry soil layer that can develop under evaporation (m); Shokri and Or (2011), DOI: 10.1029/2010WR010284. Calibrated against ERA5 surface fluxes and GOSIF GPP. Retuned against the global long-run leaderboard (ERA5 energy fluxes, carbon fluxes and LAI) with the perched water table."
 tag = "EnergyHydrologyParameters"
 
 ["soil_scalar_roughness_length"]
-value = 0.00302
+value = 0.00218
 type = "float"
-description = "Scalar roughness length for soil (m); CLM5 Technical Note (2020). Calibrated against ERA5 surface fluxes and GOSIF GPP."
+description = "Scalar roughness length for soil (m); CLM5 Technical Note (2020). Calibrated against ERA5 surface fluxes and GOSIF GPP. Retuned against the global long-run leaderboard (ERA5 energy fluxes, carbon fluxes and LAI) with the perched water table."
 tag = "EnergyHydrologyParameters"
+
+["emissivity_bare_soil"]
+value = 0.914
+type = "float"
+description = "Emissivity of bare soil (unitless); CLM5 Technical Note (2020) gives 0.96. Calibrated against ERA5 surface fluxes."
+tag = "EnergyHydrology"
 
 ["evaporation_exponent"]
 value = 2.0
