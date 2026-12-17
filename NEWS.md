@@ -9,7 +9,7 @@ main
   `rooting_depth_tau_grass`) to their values for the annual potential evaporation and the
   storage index of Schenk and Jackson (2009), and are weighted by the tree share. Pass
   `rooting_depth = clm_rooting_depth(surface_space)` for the CLM map. `PrescribedBiomassModel`
-  accepts it too, with a tree share. New diagnostic `rootd`. Retune, against the global long-run
+  accepts it too, with a tree share, and the prescribed-LAI long run uses it. New diagnostic `rootd`. Retune, against the global long-run
   leaderboard with the perched water table, the optimal-LAI and root respiration parameters,
   the rooting-depth coefficients, and parameters shared with prescribed LAI (soil CO2,
   moisture stress, dry soil layer, soil and canopy roughness, leaf drag, snow albedo and cover,

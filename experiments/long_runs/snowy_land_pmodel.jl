@@ -118,11 +118,19 @@ function setup_model(
             conservation,
         )
     else
-        # Prescribed LAI (default): read LAI from MODIS data.
+        # Prescribed LAI (default): read LAI from MODIS data. The rooting depth
+        # follows the climate and the CLM tree share, as with prognostic LAI.
         LAI = ClimaLand.Canopy.prescribed_lai_modis(
             surface_space,
             start_date,
             stop_date,
+        )
+        biomass = ClimaLand.Canopy.PrescribedBiomassModel{FT}(
+            ClimaLand.Domains.obtain_surface_domain(domain),
+            LAI,
+            ClimaLand.Canopy.modis_max_lai(surface_space),
+            toml_dict;
+            rooting_depth = ClimaLand.Canopy.ClimateRootingDepth{FT}(toml_dict),
         )
         land = LandModel{FT}(
             forcing,
@@ -131,6 +139,7 @@ function setup_model(
             domain,
             Δt;
             prognostic_land_components,
+            biomass,
             conservation,
         )
     end

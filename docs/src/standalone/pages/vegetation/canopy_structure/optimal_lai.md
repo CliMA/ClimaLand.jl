@@ -228,6 +228,8 @@ D_{95} = \min\left(f_{\mathrm{tree}} \, D_{95,\mathrm{tree}} + (1 - f_{\mathrm{t
 
 where $d$ is the e-folding depth of the root distribution, $e^{z/d}/d$, above which 95% of the roots lie at $3d$. The tree share is that of the leaf cost: the climate tree share by default, or the prescribed one. The coefficients of trees are those of the savannas and woodlands of Schenk and Jackson (2009). Those of grasses are lower than those of their grasslands, to match the mean $D_{95}$ of 0.9 m of temperate grasslands [SchenkJackson2002](@cite). Both were then scaled, by 0.868 for trees and 1.073 for grasses, to fit the ERA5 latent heat flux of the global long runs. Roots also follow the water table [Fan2017](@cite), which the model ignores: deeper roots draw on a shallow simulated water table in the dry season.
 
+The prescribed-LAI biomass model can use the same rooting depth (`PrescribedBiomassModel{FT}(domain, LAI, maxLAI, toml_dict; rooting_depth = ClimateRootingDepth{FT}(toml_dict))`), weighted by the tree share of the CLM surface data, as in the prescribed-LAI global long run. It then carries the annual precipitation and potential evaporation and the 30-day water input and potential evaporation that the optimal LAI model carries for its own use.
+
 ## C3/C4 Competition
 
 The C3 fraction of photosynthesis comes from the competition between C3 and C4 plants of Lavergne et al. (2022), as implemented in pyrealm, rather than from the static map of the photosynthesis model. The proportional C4 advantage in annual potential GPP sets the expected C4 share of the open (non-tree) canopy, and C4 grasses are shaded out under trees:

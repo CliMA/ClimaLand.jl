@@ -14,6 +14,7 @@ using Dates
     climate_depth,
 ) in (
     (false, false),
+    (false, true),
     (true, false),
     (true, true),
 )
@@ -41,8 +42,10 @@ using Dates
     t0 = ITime(0, Second(1), start_date)
 
     root_path =
-        climate_depth ? "land_pmodel_opt_lai_rootd_restart" :
-        prognostic_lai ? "land_pmodel_opt_lai_restart" : "land_pmodel_restart"
+        "land_pmodel" *
+        (prognostic_lai ? "_opt_lai" : "") *
+        (climate_depth ? "_rootd" : "") *
+        "_restart"
     output_dir =
         ClimaUtilities.OutputPathGenerator.generate_output_path(root_path)
 
@@ -92,12 +95,27 @@ using Dates
             start_date,
             stop_date,
         )
+        # With `climate_depth`, the prescribed-LAI biomass integrates the climate of
+        # its `ClimateRootingDepth`, as in the long run.
+        surface_domain = ClimaLand.Domains.obtain_surface_domain(domain)
+        biomass =
+            climate_depth ?
+            ClimaLand.Canopy.PrescribedBiomassModel{FT}(
+                surface_domain,
+                LAI,
+                ClimaLand.Canopy.modis_max_lai(surface_domain.space.surface),
+                toml_dict;
+                rooting_depth = ClimaLand.Canopy.ClimateRootingDepth{FT}(
+                    toml_dict,
+                ),
+            ) : nothing
         ClimaLand.LandModel{FT}(
             (; atmos, radiation),
             LAI,
             toml_dict,
             domain,
             Δt;
+            biomass,
             prognostic_land_components,
         )
     end
