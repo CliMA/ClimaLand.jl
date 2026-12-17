@@ -155,19 +155,20 @@ function EnergyHydrologyParameters(
     # Volumetric heat capacity of soil solids - per unit volume soil solids
     # This is Equation 2.6a/2.10 in the Clima Design Docs
     # where ν_ss_i = ν_i/(1-ν)
-    ρc_ss = @. (
-        ν_ss_om * p.ρc_om +
-        ν_ss_quartz * p.ρc_quartz +
-        ν_ss_gravel * p.ρc_minerals +
-        (1 - ν_ss_om - ν_ss_quartz - ν_ss_gravel) * p.ρc_minerals
-    )
+    FT = eltype(ν_ss_om)
+    ρc_ss = FT(1.926e6)#@. (
+#        ν_ss_om * p.ρc_om +
+#        ν_ss_quartz * p.ρc_quartz +
+#        ν_ss_gravel * p.ρc_minerals +
+#        (1 - ν_ss_om - ν_ss_quartz - ν_ss_gravel) * p.ρc_minerals
+#    )
     # Volumetric heat capacity of dry soil - per unit volume of soil
     # This is denoted č_ds (Equation 2.11) and is used in equation 2.9
     ρc_ds = @. (1 - ν) * ρc_ss
 
     κ_solid =
-        Soil.κ_solid.(ν_ss_om, ν_ss_quartz, p.κ_om, p.κ_quartz, p.κ_minerals)
-    κ_dry = Soil.κ_dry.(ρp, ν, κ_solid, LP.K_therm(earth_param_set))
+        Soil.κ_solid_johansen.(ν_ss_quartz,p.κ_quartz, p.κ_minerals)
+    κ_dry = Soil.κ_dry_johansen.(ν)
     κ_sat_frozen = Soil.κ_sat_frozen.(κ_solid, ν, p.κ_ice)
     κ_sat_unfrozen = Soil.κ_sat_unfrozen.(κ_solid, ν, p.κ_liq)
 

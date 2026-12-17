@@ -319,6 +319,27 @@ function kersten_number(
     return K_e
 end
 
+function kersten_number_johansen(
+    θ_i::FT,
+    S_r::FT,
+    α::FT,
+    β::FT,
+    ν_ss_om::FT,
+    ν_ss_quartz::FT,
+    ν_ss_gravel::FT,
+) where {FT}
+    if θ_i < FT(0.1)
+        if ν_ss_quartz > FT(0.5) # fine textured
+            K_e = max(1 + log10(S_r), FT(0))
+        else
+            K_e = max(1 + FT(0.7)*log10(S_r), FT(0))
+        end
+    else
+        K_e = S_r
+    end
+    return K_e
+end
+
 
 
 ### Functions to be computed ahead of time, and values stored in
@@ -345,6 +366,15 @@ function κ_solid(
     return κ_om^ν_ss_om *
            κ_quartz^ν_ss_quartz *
            κ_minerals^(FT(1) - ν_ss_om - ν_ss_quartz)
+end
+
+function κ_solid_johansen(
+    ν_ss_quartz::FT,
+    κ_quartz::FT,
+    κ_minerals::FT,
+) where {FT}
+    return κ_quartz^ν_ss_quartz *
+           κ_minerals^(FT(1) - ν_ss_quartz)
 end
 
 
@@ -389,4 +419,10 @@ function κ_dry(ρp::FT, ν::FT, κ_solid::FT, κ_air::FT; a = FT(0.053)) where 
     numerator = (a * κ_solid - κ_air) * ρb_dry + κ_air * ρp
     denom = ρp - (FT(1.0) - a) * ρb_dry
     return numerator / denom
+end
+
+function κ_dry_johansen(ν::FT) where {FT}
+    # compute the dry soil bulk density from particle density
+    ρb= (1 - ν) * FT(2700)
+    return (FT(0.135)*ρb + FT(64.7))/(FT(2700) - FT(0.957)*ρb)
 end
