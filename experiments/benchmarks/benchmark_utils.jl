@@ -216,10 +216,10 @@ function run_timing_benchmarks(
     @info "Running benchmarks"
     while (time() - time_now) < MAX_PROFILING_TIME_SECONDS &&
           length(timings_s) < MAX_PROFILING_SAMPLES
-        GC.gc()
         simulation = setup_simulation()
         # step once for closures that may recompile
         ClimaLand.Simulations.step!(simulation)
+        GC.gc()
         push!(
             timings_s,
             ClimaComms.@elapsed device step_or_solve!(simulation, device)
@@ -242,6 +242,7 @@ function run_timing_benchmarks(
     @info "Average time: $(average_timing_s) s"
     @info "Max time: $(max_timing_s) s"
     @info "Min time: $(min_timing_s) s"
+    @info "Median time: $(round(median(timings_s), sigdigits = 3)) s"
     @info "Standard deviation time: $(std_timing_s) s"
     return (average_timing_s, std_timing_s)
 end
