@@ -1905,6 +1905,79 @@ function prescribed_co2_mauna_loa(
     c_co2 = [parse(FT, r[5]) * FT(1e-6) for r in rows]
     return TimeVaryingInput(times, c_co2; method = time_interpolation_method)
 end
+"""
+    driver_datetime(t, start_date)
+
+The date of the simulation time `t`, an `ITime` or a number of seconds since
+`start_date`.
+"""
+driver_datetime(t::ITime, start_date) =
+    isnothing(t.epoch) ? start_date + t.counter * t.period : date(t)
+driver_datetime(t::Number, start_date) =
+    start_date + Millisecond(round(Int, 1_000 * t))
+
+"""
+    window_cos_zenith_angle(
+        t,
+        start_date;
+        latitude,
+        longitude,
+        insol_params,
+        window,
+        n_samples = 12,
+    )
+
+The cosine of the zenith angle over the window
+`[start_date + k window, start_date + (k + 1) window)` that contains `t`,
+weighted by itself (that is, by the clear-sky insolation): the mean of cos²θ over
+the mean of cos θ, from `n_samples` equally spaced times. It is zero when the sun
+stays below the horizon over the whole window.
+"""
+function window_cos_zenith_angle(
+    t,
+    start_date;
+    latitude,
+    longitude,
+    insol_params,
+    window,
+    n_samples = 12,
+)
+    window_ms = Dates.value(Millisecond(window))
+    offsets = ntuple(
+        k -> Millisecond(round(Int, (k - 0.5) * window_ms / n_samples)),
+        n_samples,
+    )
+    elapsed = Dates.value(driver_datetime(t, start_date) - start_date)
+    window_start = start_date + Millisecond(fld(elapsed, window_ms) * window_ms)
+    return @. lazy(
+        _weighted_cos_zenith(
+            window_start,
+            (offsets,),
+            latitude,
+            longitude,
+            insol_params,
+        ),
+    )
+end
+
+"""
+    _weighted_cos_zenith(window_start, offsets, lat, lon, insol_params)
+
+The mean of cos²θ over the mean of cos θ, from the cosines of the zenith angle at
+`window_start + offset` for each of `offsets`; zero when the sun is below the
+horizon at all of them.
+"""
+function _weighted_cos_zenith(window_start, offsets, lat, lon, insol_params)
+    sum_μ = zero(lat)
+    sum_μ² = zero(lat)
+    for offset in offsets
+        μ =
+            Insolation.insolation(window_start + offset, lat, lon, insol_params).μ
+        sum_μ += μ
+        sum_μ² += μ * μ
+    end
+    return sum_μ > 0 ? sum_μ² / sum_μ : zero(lat)
+end
 
 """
     prescribed_forcing_era5(start_date,
@@ -1920,6 +1993,7 @@ end
                             c_co2 = prescribed_co2_mauna_loa(start_date, FT; context),
                             time_interpolation_method = LinearInterpolation(PeriodicCalendar()),
                             regridder_type = :InterpolationsRegridder,
+                            driver_window = nothing,
                             )
 
 A helper function which constructs the `PrescribedAtmosphere` and
@@ -1976,6 +2050,27 @@ simulated dates (`prescribed_co2_mauna_loa`). For a constant 420 ppm, pass
     2 m but the wind over 10 m, which weakens the diagnosed stability and
     instability. The hourly-mean components also give a scalar wind speed
     somewhat below the mean of the instantaneous speed.
+
+!!! note "Driver timing"
+    The drivers are updated every `updateat` (3 hours by default in
+    `LandSimulation`) and held in between. By default each driver is its value
+    at the update time. ERA5 stamps its hourly mean rates (precipitation,
+    snowfall, shortwave and longwave) at the end of the hour they average, so
+    the rates held over a window are those of the hour before it, about 2 hours
+    behind the middle of the window (1.5 hours for temperature, humidity,
+    pressure and wind).
+
+    With `driver_window` set to the update interval, each driver is read at the
+    middle of the window it is held for: each rate
+    is the hourly mean centred on the middle (one record per update, as by
+    default, when the window is an odd number of hours; otherwise the two hourly
+    means around the middle, interpolated), each state is interpolated at the
+    middle (two records), and the cosine of the zenith angle is weighted by
+    insolation over the window ([`window_cos_zenith_angle`](@ref)). The windows
+    start at `start_date`, so `driver_window` must equal the update interval for
+    each held value to cover its own window. As by default, a rate held over the
+    window is that of one hour, so the precipitation over a window is not the
+    ERA5 total over it. The default (`driver_window = nothing`) is unchanged.
 """
 function prescribed_forcing_era5(
     start_date,
@@ -1991,6 +2086,7 @@ function prescribed_forcing_era5(
     c_co2 = prescribed_co2_mauna_loa(start_date, FT; context),
     time_interpolation_method = LinearInterpolation(PeriodicCalendar()),
     regridder_type = :InterpolationsRegridder,
+    driver_window = nothing,
 )
     # Determine the ERA5 dataset and interpolation method based on the simulation years and resolution
     if use_lowres_forcing
@@ -2021,6 +2117,19 @@ function prescribed_forcing_era5(
 
     earth_param_set = LP.LandParameters(toml_dict)
     _ρ_liq = LP.ρ_cloud_liq(earth_param_set)
+
+    # With `driver_window`, the file dates are moved back so that the value read at
+    # the start of a window is the one at its middle: states by half the window,
+    # rates (hourly means stamped at the end of their hour) by half an hour more.
+    if isnothing(driver_window)
+        rate_kw = state_kw = (;)
+    else
+        half_window = Millisecond(Dates.value(Millisecond(driver_window)) ÷ 2)
+        rate_shift = half_window + Millisecond(Minute(30))
+        rate_kw = (; time_transform = date -> date - rate_shift)
+        state_kw = (; time_transform = date -> date - half_window)
+    end
+
     # Precip is provided as a mass flux; convert to volume flux of liquid water with ρ = 1000 kg/m^3
     precip = TimeVaryingInput(
         [era5_ncdata_path, era5_ncdata_path],
@@ -2029,7 +2138,10 @@ function prescribed_forcing_era5(
         start_date,
         regridder_type,
         regridder_kwargs = (; interpolation_method),
-        file_reader_kwargs = (; preprocess_func = (data) -> -data / _ρ_liq,),
+        file_reader_kwargs = (;
+            preprocess_func = (data) -> -data / _ρ_liq,
+            rate_kw...,
+        ),
         method = time_interpolation_method,
         compose_function = (mtpr, msr) -> min.(mtpr .- msr, Float32(0)),
     )
@@ -2041,7 +2153,10 @@ function prescribed_forcing_era5(
         start_date,
         regridder_type,
         regridder_kwargs = (; interpolation_method),
-        file_reader_kwargs = (; preprocess_func = (data) -> -data / _ρ_liq,),
+        file_reader_kwargs = (;
+            preprocess_func = (data) -> -data / _ρ_liq,
+            rate_kw...,
+        ),
         method = time_interpolation_method,
     )
     if max_wind_speed isa Nothing
@@ -2057,6 +2172,7 @@ function prescribed_forcing_era5(
         start_date,
         regridder_type,
         regridder_kwargs = (; interpolation_method),
+        file_reader_kwargs = state_kw,
         compose_function = wind_function,
         method = time_interpolation_method,
     )
@@ -2069,6 +2185,7 @@ function prescribed_forcing_era5(
         start_date,
         regridder_type,
         regridder_kwargs = (; interpolation_method),
+        file_reader_kwargs = state_kw,
         compose_function = specific_humidity,
         method = time_interpolation_method,
     )
@@ -2079,6 +2196,7 @@ function prescribed_forcing_era5(
         start_date,
         regridder_type,
         regridder_kwargs = (; interpolation_method),
+        file_reader_kwargs = state_kw,
         method = time_interpolation_method,
     )
 
@@ -2089,6 +2207,7 @@ function prescribed_forcing_era5(
         start_date,
         regridder_type,
         regridder_kwargs = (; interpolation_method),
+        file_reader_kwargs = state_kw,
         method = time_interpolation_method,
     )
     h_atmos = FT(10)
@@ -2117,6 +2236,7 @@ function prescribed_forcing_era5(
         regridder_kwargs = (; interpolation_method),
         file_reader_kwargs = (;
             preprocess_func = (data) -> max.(data, Float32(0)),
+            rate_kw...,
         ),
         method = time_interpolation_method,
     )
@@ -2135,6 +2255,7 @@ function prescribed_forcing_era5(
         start_date,
         regridder_type,
         regridder_kwargs = (; interpolation_method),
+        file_reader_kwargs = rate_kw,
         method = time_interpolation_method,
         compose_function = compute_diffuse_fraction_broadcasted,
     )
@@ -2147,6 +2268,7 @@ function prescribed_forcing_era5(
         regridder_kwargs = (; interpolation_method),
         file_reader_kwargs = (;
             preprocess_func = (data) -> max.(data, Float32(0)),
+            rate_kw...,
         ),
         method = time_interpolation_method,
     )
@@ -2158,6 +2280,17 @@ function prescribed_forcing_era5(
             longitude = ClimaCore.Fields.coordinate_field(surface_space).long,
             insol_params = earth_param_set.insol_params,
         )
+    if !isnothing(driver_window)
+        cos_zenith_angle =
+            (t, s) -> window_cos_zenith_angle(
+                t,
+                s;
+                latitude = ClimaCore.Fields.coordinate_field(surface_space).lat,
+                longitude = ClimaCore.Fields.coordinate_field(surface_space).long,
+                insol_params = earth_param_set.insol_params,
+                window = driver_window,
+            )
+    end
 
     radiation = PrescribedRadiativeFluxes(
         FT,
