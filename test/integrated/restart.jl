@@ -9,8 +9,15 @@ import ClimaLand.Parameters as LP
 import ClimaLand.Simulations: LandSimulation, step!
 using Dates
 
-@testset "Land restart, prognostic LAI: $prognostic_lai" for prognostic_lai in
-                                                             (false, true)
+@testset "Land restart, prognostic LAI: $prognostic_lai, climate rooting depth: $climate_depth" for (
+    prognostic_lai,
+    climate_depth,
+) in (
+    (false, false),
+    (false, true),
+    (true, false),
+    (true, true),
+)
     # Integrate the global land model (soil, snow, soil CO2, inland water, and a
     # canopy which uses the P-model for photosynthesis; this is the configuration of
     # experiments/long_runs/snowy_land_pmodel.jl) for `n_steps`, saving a checkpoint
@@ -18,7 +25,8 @@ using Dates
     # to the same final time, and compare against the uninterrupted simulation.
     # With `prognostic_lai`, LAI comes from the `ZhouOptimalLAIModel`, wrapped in the
     # carbon pools of `PrognosticCarbonModel` as in the long run, whose time-integrated
-    # variables and pools are part of the state.
+    # variables and pools are part of the state. With `climate_depth`, the rooting depth
+    # is a `ClimateRootingDepth`, which lives in the cache and is rebuilt from the state.
     FT = Float64
     context = ClimaComms.context()
     start_date = DateTime(2008, 3, 1)
@@ -34,7 +42,10 @@ using Dates
     t0 = ITime(0, Second(1), start_date)
 
     root_path =
-        prognostic_lai ? "land_pmodel_opt_lai_restart" : "land_pmodel_restart"
+        "land_pmodel" *
+        (prognostic_lai ? "_opt_lai" : "") *
+        (climate_depth ? "_rootd" : "") *
+        "_restart"
     output_dir =
         ClimaUtilities.OutputPathGenerator.generate_output_path(root_path)
 
@@ -58,6 +69,11 @@ using Dates
     )
     prognostic_land_components = (:canopy, :lake, :snow, :soil, :soilco2)
     model = if prognostic_lai
+        surface_domain = ClimaLand.Domains.obtain_surface_domain(domain)
+        rooting_depth =
+            climate_depth ?
+            ClimaLand.Canopy.ClimateRootingDepth{FT}(toml_dict) :
+            ClimaLand.Canopy.clm_rooting_depth(surface_domain.space.surface)
         ClimaLand.LandModel{FT}(
             (; atmos, radiation),
             toml_dict,
@@ -66,8 +82,9 @@ using Dates
             prognostic_land_components,
             biomass = ClimaLand.Canopy.PrognosticCarbonModel{FT}(
                 ClimaLand.Canopy.ZhouOptimalLAIModel{FT}(
-                    ClimaLand.Domains.obtain_surface_domain(domain),
-                    toml_dict,
+                    surface_domain,
+                    toml_dict;
+                    rooting_depth,
                 ),
                 toml_dict,
             ),
@@ -78,12 +95,27 @@ using Dates
             start_date,
             stop_date,
         )
+        # With `climate_depth`, the prescribed-LAI biomass integrates the climate of
+        # its `ClimateRootingDepth`, as in the long run.
+        surface_domain = ClimaLand.Domains.obtain_surface_domain(domain)
+        biomass =
+            climate_depth ?
+            ClimaLand.Canopy.PrescribedBiomassModel{FT}(
+                surface_domain,
+                LAI,
+                ClimaLand.Canopy.modis_max_lai(surface_domain.space.surface),
+                toml_dict;
+                rooting_depth = ClimaLand.Canopy.ClimateRootingDepth{FT}(
+                    toml_dict,
+                ),
+            ) : nothing
         ClimaLand.LandModel{FT}(
             (; atmos, radiation),
             LAI,
             toml_dict,
             domain,
             Δt;
+            biomass,
             prognostic_land_components,
         )
     end
@@ -242,6 +274,13 @@ using Dates
     # from it
     @testset "Final state after restarting" begin
         compare_states(simulation._integrator.u, restart._integrator.u)
+    end
+    if climate_depth
+        @test Array(
+            parent(restart._integrator.p.canopy.biomass.rooting_depth),
+        ) == Array(
+            parent(simulation._integrator.p.canopy.biomass.rooting_depth),
+        )
     end
 
     rm(root_path; recursive = true)

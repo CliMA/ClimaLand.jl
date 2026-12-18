@@ -18,9 +18,9 @@ tag = "EnvBeerLambert"
 
 # Moisture stress models
 [moisture_stress_c]
-value = 0.759
+value = 0.881
 type = "float"
-description = "unitless. Calibrated against ERA5 surface fluxes and GOSIF GPP."
+description = "unitless. Calibrated against ERA5 surface fluxes and GOSIF GPP. Retuned against the global long-run leaderboard (ERA5 energy fluxes, carbon fluxes and LAI) with the perched water table."
 tag = "SoilMoistureStress"
 
 [wilting_potential]
@@ -155,21 +155,21 @@ description = "Light extinction coefficient (dimensionless)"
 tag = "OptimalLAIModel"
 
 ["optimal_lai_z_tree"]
-value = 9.92
+value = 7.89
 type = "float"
-description = "Unit cost of constructing and maintaining tree leaves (mol m^-2 yr^-1), calibrated with the climate tree share against MODIS LAI in an offline emulator of the model (Zhou et al. 2025 fitted a single z of 12.227). The cost of a canopy is the tree and grass costs averaged geometrically, weighted by its tree share."
+description = "Unit cost of constructing and maintaining tree leaves (mol m^-2 yr^-1), calibrated with the climate tree share against MODIS LAI in an offline emulator of the model (Zhou et al. 2025 fitted a single z of 12.227). The cost of a canopy is the tree and grass costs averaged geometrically, weighted by its tree share. Retuned against the global long-run leaderboard (ERA5 energy fluxes, carbon fluxes and LAI) with the perched water table."
 tag = "OptimalLAIModel"
 
 ["optimal_lai_z_grass"]
-value = 154.0
+value = 163.0
 type = "float"
-description = "Unit cost of grass leaves (mol m^-2 yr^-1), above that of trees as z includes the below-ground allocation that supplies the leaves. Calibrated with the climate tree share against MODIS LAI in an offline emulator of the model."
+description = "Unit cost of grass leaves (mol m^-2 yr^-1), above that of trees as z includes the below-ground allocation that supplies the leaves. Calibrated with the climate tree share against MODIS LAI in an offline emulator of the model. Retuned against the global long-run leaderboard (ERA5 energy fluxes, carbon fluxes and LAI) with the perched water table."
 tag = "OptimalLAIModel"
 
 ["optimal_lai_sigma"]
-value = 1.09
+value = 1.03
 type = "float"
-description = "Ratio of the yearly sum of LAI to that of a square wave holding LAI_max over the growing season (dimensionless), which sets the ratio of the steady-state LAI to the steady-state GPP (Zhou et al. 2025 fitted 0.771). Calibrated with the climate tree share against MODIS LAI in an offline emulator of the model."
+description = "Ratio of the yearly sum of LAI to that of a square wave holding LAI_max over the growing season (dimensionless), which sets the ratio of the steady-state LAI to the steady-state GPP (Zhou et al. 2025 fitted 0.771). Calibrated with the climate tree share against MODIS LAI in an offline emulator of the model. Retuned against the global long-run leaderboard (ERA5 energy fluxes, carbon fluxes and LAI) with the perched water table."
 tag = "OptimalLAIModel"
 
 ["optimal_lai_alpha"]
@@ -179,9 +179,9 @@ description = "Smoothing factor for exponential moving average (dimensionless, 0
 tag = "OptimalLAIModel"
 
 ["optimal_lai_f0_max"]
-value = 0.65
+value = 0.724
 type = "float"
-description = "Peak fraction of annual precipitation available for transpiration (dimensionless), reached at the energy-water limitation transition (aridity index 1.9). The fraction used is f0 = f0_max*exp(-0.604*ln^2(AI/1.9)); Zhou et al. (2025) fit f0_max = 0.65."
+description = "Peak fraction of annual precipitation available for transpiration (dimensionless), reached at the energy-water limitation transition (aridity index 1.9). The fraction used is f0 = f0_max*exp(-0.604*ln^2(AI/1.9)); Zhou et al. (2025) fit f0_max = 0.65. Retuned against the global long-run leaderboard (ERA5 energy fluxes, carbon fluxes and LAI) with the perched water table."
 tag = "OptimalLAIModel"
 
 ["optimal_lai_tau_long_term"]
@@ -257,9 +257,9 @@ description = "Fraction of their LAI_max that trees keep through the unfavourabl
 tag = "OptimalLAIModel"
 
 ["optimal_lai_maintenance_share"]
-value = 0.43
+value = 0.33
 type = "float"
-description = "Share of the leaf cost of the optimal-LAI model that is maintenance (dimensionless), which accrues while the air is above freezing, faster when warm: it scales with the yearly maintenance load (365 days for a year-round 25 °C season), so leaves of short, cold seasons are cheaper. Calibrated against MODIS LAI in an offline emulator of the model."
+description = "Share of the leaf cost of the optimal-LAI model that is maintenance (dimensionless), which accrues while the air is above freezing, faster when warm: it scales with the yearly maintenance load (365 days for a year-round 25 °C season), so leaves of short, cold seasons are cheaper. Calibrated against MODIS LAI in an offline emulator of the model. Retuned against the global long-run leaderboard (ERA5 energy fluxes, carbon fluxes and LAI) with the perched water table."
 tag = "OptimalLAIModel"
 
 ["optimal_lai_maintenance_q10"]
@@ -267,6 +267,61 @@ value = 2.0
 type = "float"
 description = "Temperature sensitivity (Q10) of the leaf maintenance of the optimal-LAI model (dimensionless)."
 tag = "OptimalLAIModel"
+
+# Climate rooting depth of the optimal-LAI model (ClimateRootingDepth)
+["rooting_depth_a_tree"]
+value = 1.062
+type = "float"
+description = "Factor of the annual potential evaporation (m/yr) in the rooting depth D95 of trees (yr): D95 = PET_a (a + b U(S)). Schenk & Jackson (2009), savannas and woodlands; bounds 0.8-1.6. Retuned against the global long-run leaderboard (ERA5 energy fluxes, carbon fluxes and LAI) with the perched water table."
+tag = "ClimateRootingDepth"
+
+["rooting_depth_b_tree"]
+value = 0.957
+type = "float"
+description = "Factor of the annual potential evaporation (m/yr) in the D95 of trees at a large storage index (yr). Schenk & Jackson (2009), savannas and woodlands; bounds 0.5-2.5. Retuned against the global long-run leaderboard (ERA5 energy fluxes, carbon fluxes and LAI) with the perched water table."
+tag = "ClimateRootingDepth"
+
+["rooting_depth_a_grass"]
+value = 0.429
+type = "float"
+description = "Factor of the annual potential evaporation (m/yr) in the D95 of grasses (yr). Lowered from 0.782 (Schenk & Jackson 2009, grasslands) to match the median field rooting depths of grasses (RSIP, Tumber-Davila et al. 2022); bounds 0.3-0.8. Retuned against the global long-run leaderboard (ERA5 energy fluxes, carbon fluxes and LAI) with the perched water table."
+tag = "ClimateRootingDepth"
+
+["rooting_depth_b_grass"]
+value = 0.536
+type = "float"
+description = "Factor of the annual potential evaporation (m/yr) in the D95 of grasses at a large storage index (yr). Lowered from 1.367 (Schenk & Jackson 2009, grasslands) to match the field rooting depths of grasses (RSIP, Tumber-Davila et al. 2022); bounds 0-1.4. Retuned against the global long-run leaderboard (ERA5 energy fluxes, carbon fluxes and LAI) with the perched water table."
+tag = "ClimateRootingDepth"
+
+["rooting_depth_S_half"]
+value = 0.3
+type = "float"
+description = "Storage index (m) at which the seasonal term of the rooting depth is half its maximum. Schenk & Jackson (2009); bounds 0.15-0.5."
+tag = "ClimateRootingDepth"
+
+["rooting_depth_D95_min"]
+value = 0.3
+type = "float"
+description = "Minimum rooting depth D95 (m), the depth above which 95% of the roots lie. Schenk & Jackson (2009)."
+tag = "ClimateRootingDepth"
+
+["rooting_depth_D95_max"]
+value = 10.0
+type = "float"
+description = "Maximum rooting depth D95 (m), the depth above which 95% of the roots lie; a third of it is the e-folding depth, which the 15 m soil column of the global runs resolves."
+tag = "ClimateRootingDepth"
+
+["rooting_depth_tau_tree"]
+value = 3.1536e8
+type = "float"
+description = "Timescale (s) over which the D95 of trees relaxes to its value for the climate of the last years: 10 years, as trees build and keep deep roots over years to decades."
+tag = "ClimateRootingDepth"
+
+["rooting_depth_tau_grass"]
+value = 3.1536e7
+type = "float"
+description = "Timescale (s) over which the D95 of grasses relaxes to its value for the climate of the last years: 1 year, as grasses re-root within seasons."
+tag = "ClimateRootingDepth"
 
 # Prognostic carbon pools
 
@@ -319,9 +374,9 @@ description = "Sapwood maintenance respiration rate at carbon_T_ref (s^-1), abou
 tag = "PrognosticCarbonParameters"
 
 ["carbon_r_root"]
-value = 2.3782e-8
+value = 4.4e-8
 type = "float"
-description = "Fine-root maintenance respiration rate at carbon_T_ref (s^-1), 0.75 per year."
+description = "Fine-root maintenance respiration rate at carbon_T_ref (s^-1), 1.39 per year. Calibrated against the global long-run leaderboard (ERA5 energy fluxes, carbon fluxes and LAI)."
 tag = "PrognosticCarbonParameters"
 
 ["carbon_C_sap_half"]
@@ -412,15 +467,15 @@ tag = "PlantHydraulicsParameters"
 # ZenithAngleAlbedoModel parameters
 
 ["alpha_0"]
-value = 0.59
+value = 0.678
 type = "float"
-description = "Free parameter controlling the minimum snow albedo"
+description = "Free parameter controlling the minimum snow albedo. Retuned against the global long-run leaderboard (ERA5 energy fluxes, carbon fluxes and LAI) with the perched water table."
 tag = "ZenithAngleAlbedoModel"
 
 ["delta_alpha"]
-value = 0.40
+value = 0.296
 type = "float"
-description = "Free parameter controlling the snow albedo when θs = 90∘"
+description = "Free parameter controlling the snow albedo when θs = 90∘. Retuned against the global long-run leaderboard (ERA5 energy fluxes, carbon fluxes and LAI) with the perched water table."
 tag = "ZenithAngleAlbedoModel"
 
 ["k"]
@@ -515,9 +570,9 @@ description = "Free parameter controlling the snow cover scaling change with res
 tag = "WuWuSnowCoverFractionModel"
 
 ["beta_0"]
-value = 1.77
+value = 1.25
 type = "float"
-description = "he value of β_scf at 1.5∘ horizontal resolution (unitless)"
+description = "The value of β_scf at 1.5∘ horizontal resolution (unitless). Retuned against the global long-run leaderboard (ERA5 energy fluxes, carbon fluxes and LAI) with the perched water table."
 tag = "WuWuSnowCoverFractionModel"
 
 ["beta_min"]
@@ -931,9 +986,9 @@ description = "Ratio of the canopy momentum roughness length z_0m to the canopy 
 tag = "MoninObukhovCanopyFluxes"
 
 ["canopy_z_0b_coeff"]
-value = 0.00157
+value = 0.00257
 type = "float"
-description = "Ratio of the canopy scalar (heat and vapor) roughness length z_0b to the canopy height (unitless); z_0b = coeff * height + canopy_z_0min. The excess resistance to scalar transfer that a scalar roughness length below z_0m would represent (kB^-1, Brutsaert 1982, Ch. 5) is carried instead by the leaf boundary layer conductance leaf_Cd * u_star * PAI between the plant surfaces and the canopy air, in series with the aerodynamic conductance from the canopy air to the atmosphere. Calibrated against ERA5 surface fluxes and GOSIF GPP."
+description = "Ratio of the canopy scalar (heat and vapor) roughness length z_0b to the canopy height (unitless); z_0b = coeff * height + canopy_z_0min. The excess resistance to scalar transfer that a scalar roughness length below z_0m would represent (kB^-1, Brutsaert 1982, Ch. 5) is carried instead by the leaf boundary layer conductance leaf_Cd * u_star * PAI between the plant surfaces and the canopy air, in series with the aerodynamic conductance from the canopy air to the atmosphere. Calibrated against ERA5 surface fluxes and GOSIF GPP. Retuned against the global long-run leaderboard (ERA5 energy fluxes, carbon fluxes and LAI) with the perched water table."
 tag = "MoninObukhovCanopyFluxes"
 
 ["canopy_d_coeff"]
@@ -943,9 +998,9 @@ description = "Ratio of the canopy displacement height to the canopy height (uni
 tag = "MoninObukhovCanopyFluxes"
 
 ["leaf_Cd"]
-value = 1.17
+value = 1.54
 type = "float"
-description = "Leaf boundary layer conductance per unit plant area index and per unit friction velocity (unitless); the conductance between the plant surfaces and the canopy air is Cd * u_star * PAI (m/s), in series with the aerodynamic conductance from the canopy air to the atmosphere. The laminar leaf boundary layer conductance C_v (u_star / d_leaf)^(1/2), with C_v = 0.01 m s^(-1/2) and leaf dimension d_leaf = 0.04 m at u_star = 0.5 m/s, gives 0.07; Choudhury and Monteith 1988; Jones 2014, Ch. 3. Calibrated against ERA5 surface fluxes and GOSIF GPP."
+description = "Leaf boundary layer conductance per unit plant area index and per unit friction velocity (unitless); the conductance between the plant surfaces and the canopy air is Cd * u_star * PAI (m/s), in series with the aerodynamic conductance from the canopy air to the atmosphere. The laminar leaf boundary layer conductance C_v (u_star / d_leaf)^(1/2), with C_v = 0.01 m s^(-1/2) and leaf dimension d_leaf = 0.04 m at u_star = 0.5 m/s, gives 0.07; Choudhury and Monteith 1988; Jones 2014, Ch. 3. Calibrated against ERA5 surface fluxes and GOSIF GPP. Retuned against the global long-run leaderboard (ERA5 energy fluxes, carbon fluxes and LAI) with the perched water table."
 tag = "MoninObukhovCanopyFluxes"
 
 ["canopy_subcanopy_wind_extinction_coefficient"]
@@ -981,9 +1036,9 @@ description = "Diffusivity of soil C substrate in liquid (unitless)"
 tag = "SoilCO2Parameters"
 
 ["soilCO2_reference_rate"]
-value = 1.273e-6
+value = 9.89e-7
 type = "float"
-description = "Maximum respiration rate at soilCO2_reference_temperature for DAMM model (kg C m⁻³ s⁻¹), at the surface (see soilCO2_decomposition_efolding_depth). Centered Arrhenius: Vmax = V_ref * exp(-Ea/R * (1/T - 1/T_ref))"
+description = "Maximum respiration rate at soilCO2_reference_temperature for DAMM model (kg C m⁻³ s⁻¹), at the surface (see soilCO2_decomposition_efolding_depth). Centered Arrhenius: Vmax = V_ref * exp(-Ea/R * (1/T - 1/T_ref)). Retuned against the global long-run leaderboard (ERA5 energy fluxes, carbon fluxes and LAI) with the perched water table."
 tag = "SoilCO2Parameters"
 
 ["soilCO2_decomposition_efolding_depth"]
@@ -1005,9 +1060,9 @@ description = "Activation energy for DAMM model (J mol⁻¹)"
 tag = "SoilCO2Parameters"
 
 ["michaelis_constant"]
-value = 0.70
+value = 0.773
 type = "float"
-description = "Michaelis constant for substrate (kg C m⁻³)"
+description = "Michaelis constant for substrate (kg C m⁻³). Retuned against the global long-run leaderboard (ERA5 energy fluxes, carbon fluxes and LAI) with the perched water table."
 tag = "SoilCO2Parameters"
 
 ["O2_michaelis_constant"]
@@ -1084,16 +1139,22 @@ tag = "SoilCO2Parameters"
 
 # Soil Parameters
 ["maximum_dry_soil_layer_depth"]
-value = 0.00296
+value = 0.00646
 type = "float"
-description = "Maximum depth of the dry soil layer that can develop under evaporation (m); Shokri and Or (2011), DOI: 10.1029/2010WR010284. Calibrated against ERA5 surface fluxes and GOSIF GPP."
+description = "Maximum depth of the dry soil layer that can develop under evaporation (m); Shokri and Or (2011), DOI: 10.1029/2010WR010284. Calibrated against ERA5 surface fluxes and GOSIF GPP. Retuned against the global long-run leaderboard (ERA5 energy fluxes, carbon fluxes and LAI) with the perched water table."
 tag = "EnergyHydrologyParameters"
 
 ["soil_scalar_roughness_length"]
-value = 0.00302
+value = 0.00218
 type = "float"
-description = "Scalar roughness length for soil (m); CLM5 Technical Note (2020). Calibrated against ERA5 surface fluxes and GOSIF GPP."
+description = "Scalar roughness length for soil (m); CLM5 Technical Note (2020). Calibrated against ERA5 surface fluxes and GOSIF GPP. Retuned against the global long-run leaderboard (ERA5 energy fluxes, carbon fluxes and LAI) with the perched water table."
 tag = "EnergyHydrologyParameters"
+
+["emissivity_bare_soil"]
+value = 0.914
+type = "float"
+description = "Emissivity of bare soil (unitless); CLM5 Technical Note (2020) gives 0.96. Calibrated against ERA5 surface fluxes."
+tag = "EnergyHydrology"
 
 ["evaporation_exponent"]
 value = 2.0
