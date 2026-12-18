@@ -2062,7 +2062,7 @@ simulated dates (`prescribed_co2_mauna_loa`). For a constant 420 ppm, pass
     pressure and wind).
 
     With `driver_window` set to the update interval, each driver is read at the
-    middle of the window it is held for ([`WindowSampleInput`](@ref)): each rate
+    middle of the window it is held for: each rate
     is the hourly mean centred on the middle (one record per update, as by
     default, when the window is an odd number of hours; otherwise the two hourly
     means around the middle, interpolated), each state is interpolated at the

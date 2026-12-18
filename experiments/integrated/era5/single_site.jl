@@ -54,6 +54,7 @@ function setup_model(
         max_wind_speed = 25.0,
         context,
         use_lowres_forcing = true,
+        driver_window = Hour(3)
     )
     forcing = (; atmos, radiation)
 
@@ -68,7 +69,7 @@ function setup_model(
 end
 
 start_date = DateTime("2008-03-01")
-stop_date = DateTime("2010-03-01")
+stop_date = DateTime("2008-03-06")
 Δt = 900.0
 longlat = FT.((-77.0, 0.1))
 zlim = FT.((-15, 0))
@@ -86,19 +87,12 @@ diagnostics = ClimaLand.default_diagnostics(
         outdir;
         start_date,
     ),
-    reduction_period = :monthly,
+    reduction_period = :hourly,
     reduction_type = :average,
     output_vars = [
-        "shf",
-        "lhf",
-        "trans",
+        "swd",
         "swu",
-        "lwu",
-        "sr",
-        "ssr",
-        "precip",
-        "et",
-        "lai",
+        "tair",
     ],
 );
 simulation =
@@ -115,13 +109,5 @@ ClimaLand.Simulations.solve!(simulation);
 LandSimVis.make_timeseries(
     simulation;
     savedir = root_path,
-    short_names = ["lai"],
-)
-LandSimVis.make_leaderboard_plots(
-    model,
-    domain,
-    diagnostics,
-    start_date,
-    stop_date;
-    savedir = root_path,
+    short_names = ["swd, swu, tair"],
 )
