@@ -1994,7 +1994,6 @@ end
                             time_interpolation_method = LinearInterpolation(PeriodicCalendar()),
                             regridder_type = :InterpolationsRegridder,
                             driver_window = nothing,
-                            context = nothing,
                             )
 
 A helper function which constructs the `PrescribedAtmosphere` and
@@ -2088,7 +2087,6 @@ function prescribed_forcing_era5(
     time_interpolation_method = LinearInterpolation(PeriodicCalendar()),
     regridder_type = :InterpolationsRegridder,
     driver_window = nothing,
-    context = nothing,
 )
     # Determine the ERA5 dataset and interpolation method based on the simulation years and resolution
     if use_lowres_forcing
