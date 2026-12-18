@@ -524,6 +524,8 @@ function get_possible_diagnostics(model::EnergyHydrology)
         "si",
         "sie",
         "tsoil",
+        "tsoil_era5_1",
+        "tsoil_era5_2",
         "et",
         "shc",
         "stc",

@@ -143,10 +143,10 @@ end
 # correct forcing each year, and leave out the first year (two with prognostic LAI). Note that since the Northern hemisphere's winter season is defined as
 # DJF, we simulate from and until the beginning of March so that a full season is
 # included in seasonal metrics.
-start_date = LONGER_RUN ? DateTime("2000-03-01") : DateTime("2008-03-01")
+start_date = LONGER_RUN ? DateTime("2000-03-01") : DateTime("2009-01-01")
 stop_date =
     LONGER_RUN ? DateTime("2019-03-01") :
-    PROGNOSTIC_LAI ? DateTime("2011-03-01") : DateTime("2010-03-01")
+    PROGNOSTIC_LAI ? DateTime("2011-03-01") : DateTime("2009-08-02")
 spin_up_months = PROGNOSTIC_LAI ? 24 : 12
 Δt = 900.0
 domain =
@@ -173,10 +173,16 @@ diagnostics = ClimaLand.default_diagnostics(
     model,
     start_date,
     outdir;
-    conservation_period = Day(10),
+    reduction_period = :hourly,
+    reduction_type = :average,
+    output_vars = [
+        "tsoil_era5_1",
+        "tsoil_era5_2",
+        "ct",
+    ]
 )
 simulation =
-    LandSimulation(start_date, stop_date, Δt, model; outdir, diagnostics)
+    LandSimulation(start_date, stop_date, Δt, model; outdir, diagnostics, updateat = Second(900))
 @info "Run: Global Soil-Canopy-Snow Model"
 @info "LAI: $(PROGNOSTIC_LAI ? "prognostic (ZhouOptimalLAIModel)" : "prescribed (MODIS)")"
 @info "Resolution: $(domain.nelements)"
@@ -203,24 +209,3 @@ if PROGNOSTIC_LAI
     )
 end
 ClimaLand.Simulations.solve!(simulation)
-CONSERVATION ? LandSimVis.check_conservation(simulation; savedir = root_path) :
-nothing
-
-LandSimVis.make_annual_timeseries(simulation; savedir = root_path)
-LandSimVis.make_heatmaps(simulation; savedir = root_path, date = stop_date)
-leaderboard_data_sources = ["ERA5", "FlagshipCarbonMetrics"]
-PROGNOSTIC_LAI && push!(leaderboard_data_sources, "FlagshipVegetationMetrics")
-LandSimVis.make_leaderboard_plots(
-    simulation;
-    savedir = root_path,
-    leaderboard_data_sources,
-    spin_up_months,
-)
-
-if LONGER_RUN
-    include("../ilamb/ilamb_conversion.jl")
-    make_compatible_with_ILAMB(
-        joinpath(root_path, "global_diagnostics", "output_active"),
-        joinpath(root_path, "global_diagnostics", "ILAMB_diagnostics"),
-    )
-end

@@ -145,6 +145,26 @@ function define_diagnostics!(land_model, possible_diags)
     # Soil temperature (3D) at depth
     conditional_add_diagnostic_variable!(
         possible_diags;
+        short_name = "tsoil_era5_1",
+        long_name = "soil_temperature_era5_1",
+        standard_name = "soil_temperature_era5_1",
+        units = "K",
+        comments = "Soil temperature at the first level of ERA5 Land",
+        compute! = (out, Y, p, t) ->
+            compute_soil_temperature_era5_1!(out, Y, p, t, land_model),
+    )
+    conditional_add_diagnostic_variable!(
+        possible_diags;
+        short_name = "tsoil_era5_2",
+        long_name = "soil_temperature_era5_2",
+        standard_name = "soil_temperature_era5_2",
+        units = "K",
+        comments = "Soil temperature at the second level of ERA5 Land",
+        compute! = (out, Y, p, t) ->
+            compute_soil_temperature_era5_2!(out, Y, p, t, land_model),
+    )
+    conditional_add_diagnostic_variable!(
+        possible_diags;
         short_name = "tsoil",
         long_name = "Soil temperature",
         standard_name = "soil_temperature",

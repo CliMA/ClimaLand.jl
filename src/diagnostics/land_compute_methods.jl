@@ -637,6 +637,49 @@ function compute_soil_albedo!(
     end
 end
 
+function compute_soil_temperature_era5_1!(
+    out,
+    Y,
+    p,
+    t,
+    land_model::Union{SoilCanopyModel{FT}, LandModel{FT}, EnergyHydrology{FT}},
+) where {FT}
+    soil = get_soil(land_model)
+    domain = soil.domain
+    if isnothing(out)
+        out = zeros(domain.space.surface) # Allocates
+        fill!(field_values(out), NaN) # fill with NaNs, even over the ocean
+    end
+    era5_z = FT(-0.035) # 0 to 7cm
+    tsoil1 = ClimaLand.Domains.top_center_to_surface(p.soil.T)
+    tsoil2 = ClimaLand.Domains.layer_center_to_surface(p.soil.T, domain.nelements[end]-1)
+    z1 = ClimaLand.Domains.top_center_to_surface(domain.fields.z)
+    z2 = ClimaLand.Domains.layer_center_to_surface(domain.fields.z, domain.nelements[end]-1)
+    @. out = ((era5_z - z2) * tsoil1 + (z1 - era5_z) * tsoil2)/(z1-z2)
+end
+
+
+function compute_soil_temperature_era5_2!(
+    out,
+    Y,
+    p,
+    t,
+    land_model::Union{SoilCanopyModel{FT}, LandModel{FT}, EnergyHydrology{FT}},
+) where {FT}
+    soil = get_soil(land_model)
+    domain = soil.domain
+    if isnothing(out)
+        out = zeros(domain.space.surface) # Allocates
+        fill!(field_values(out), NaN) # fill with NaNs, even over the ocean
+    end
+    era5_z = FT(-0.175) # 7 to 28cm
+    tsoil1 = ClimaLand.Domains.layer_center_to_surface(p.soil.T, domain.nelements[end]-1)
+    tsoil2 = ClimaLand.Domains.layer_center_to_surface(p.soil.T, domain.nelements[end]-2)
+    z1 = ClimaLand.Domains.layer_center_to_surface(domain.fields.z, domain.nelements[end]-1)
+    z2 = ClimaLand.Domains.layer_center_to_surface(domain.fields.z, domain.nelements[end]-2)
+    @. out = ((era5_z - z2) * tsoil1 + (z1 - era5_z) * tsoil2)/(z1-z2)
+end
+
 # Soil - Turbulent Fluxes
 @diagnostic_compute "soil_latent_heat_flux" Union{
     SoilCanopyModel,
