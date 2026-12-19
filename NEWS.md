@@ -18,6 +18,9 @@ main
   prescribed LAI (soil CO2, moisture stress, dry soil layer, soil and canopy roughness, leaf
   drag, snow albedo and cover, and the new `emissivity_bare_soil` entry, 0.914).
   PR [#2008](https://github.com/CliMA/ClimaLand.jl/pull/2008)
+
+v1.17.3
+----
 - ![][badge-🔥behavioralΔ] Add perched water table; change runoff parameters; start from fresh set of spun up IC
   PR [#2009](https://github.com/CliMA/ClimaLand.jl/pull/2009)
 - ![][badge-🔥behavioralΔ] `make_set_initial_state_from_era5land` now sets the
