@@ -419,6 +419,16 @@ function define_diagnostics!(land_model, possible_diags)
     )
     conditional_add_diagnostic_variable!(
         possible_diags;
+        short_name = "rootd",
+        long_name = "Rooting Depth",
+        standard_name = "rooting_depth",
+        units = "m",
+        comments = "E-folding depth of the exponential root distribution, computed from the climate and tree share (ClimateRootingDepth); a third of the depth above which 95% of the roots lie.",
+        compute! = (out, Y, p, t) ->
+            compute_rooting_depth!(out, Y, p, t, land_model),
+    )
+    conditional_add_diagnostic_variable!(
+        possible_diags;
         short_name = "fc3g",
         long_name = "C3 Grass Share of Canopy Productivity",
         standard_name = "c3_grass_productivity_share",

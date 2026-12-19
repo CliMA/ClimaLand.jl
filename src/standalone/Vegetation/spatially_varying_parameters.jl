@@ -3,6 +3,7 @@ using ClimaCore
 import Interpolations
 import ClimaUtilities.Regridders: InterpolationsRegridder
 import ClimaUtilities.SpaceVaryingInputs: SpaceVaryingInput
+import ClimaUtilities.DataHandling
 import ClimaUtilities.ClimaArtifacts: @clima_artifact
 import ClimaLand: Artifacts
 
@@ -316,6 +317,134 @@ function clm_rooting_depth(
         regridder_kwargs = (; extrapolation_bc, interpolation_method),
     )
     return rooting_depth
+end
+
+"""
+    climate_rooting_depth_map(
+        surface_space,
+        toml_dict::CP.ParamDict;
+        tree_share = clm_tree_share(surface_space),
+        state_path = Artifacts.optimal_lai_state_path(; context),
+        ic_path = Artifacts.optimal_lai_initial_conditions_path(; context),
+    )
+
+The rooting depth (m) of a `ClimateRootingDepth` with the parameters of `toml_dict`, in
+equilibrium with the climate of the optimal-LAI state at `state_path`, on `surface_space`: a
+fixed map of the depth that the optimal-LAI model computes as it runs, for a prescribed-LAI
+canopy.
+
+The climate is the mean over the monthly states of the file: the annual potential evaporation
+`PET_annual`, the precipitation `precip_annual` and the dry-season deficit, `deficit_annual`
+or else the 30-day deficit `max(PET_30d - water_30d, 0)` scaled to 365 days. Where the file
+has no data, the precipitation is the climatological one of the file at `ic_path`, the
+potential evaporation equals it and the deficit is zero, as in the initial conditions of a
+`ClimateRootingDepth`. The D95 of trees and of grasses are the mean of `D95_tree` and
+`D95_grass` where the file holds them, and elsewhere their values for that climate
+(`growth_form_d95`, `storage_index`); `tree_share` (scalar or Field) weights them
+(`rooting_depth_from_d95`).
+"""
+function climate_rooting_depth_map(
+    surface_space,
+    toml_dict::CP.ParamDict;
+    tree_share = clm_tree_share(surface_space),
+    state_path = Artifacts.optimal_lai_state_path(;
+        context = ClimaComms.context(surface_space),
+    ),
+    ic_path = Artifacts.optimal_lai_initial_conditions_path(;
+        context = ClimaComms.context(surface_space),
+    ),
+)
+    FT = ClimaCore.Spaces.undertype(surface_space)
+    model = ClimateRootingDepth{FT}(toml_dict)
+    ρ_m_liq = LP.ρ_m_liq(LP.LandParameters(toml_dict))
+    regridder_kwargs = (;
+        extrapolation_bc = (Interpolations.Periodic(), Interpolations.Flat()),
+        interpolation_method = Interpolations.Constant(),
+    )
+    precip = SpaceVaryingInput(
+        ic_path,
+        "precip_annual",
+        surface_space;
+        regridder_type = :InterpolationsRegridder,
+        regridder_kwargs,
+    )
+    @. precip = ifelse(isnan(precip), zero(FT), precip)
+    in_state = NCDatasets.NCDataset(ds -> collect(keys(ds)), state_path)
+    state_mean(varnames...; compose_function = identity) =
+        all(in(in_state), varnames) ?
+        mean_state(
+            state_path,
+            collect(varnames),
+            surface_space,
+            regridder_kwargs;
+            compose_function,
+        ) : ClimaCore.Fields.zeros(surface_space) .+ FT(NaN)
+    PET_annual = state_mean("PET_annual")
+    @. PET_annual = ifelse(isnan(PET_annual), precip, PET_annual)
+    precip_annual = state_mean("precip_annual")
+    @. precip_annual = ifelse(isnan(precip_annual), precip, precip_annual)
+    deficit = state_mean("deficit_annual")
+    deficit_30d = state_mean(
+        "PET_30d",
+        "water_30d";
+        compose_function = (PET, water) -> max.(PET .- water, 0),
+    )
+    @. deficit = ifelse(
+        isnan(deficit),
+        ifelse(
+            isnan(deficit_30d),
+            max(PET_annual - precip_annual, zero(FT)),
+            deficit_30d * FT(365 / 30),
+        ),
+        deficit,
+    )
+    PET_a = @. lazy(PET_annual / ρ_m_liq)
+    S = @. lazy(storage_index(PET_annual, precip_annual, deficit) / ρ_m_liq)
+    (; a_tree, b_tree, a_grass, b_grass, S_half, D95_min) = model
+    D95_tree = state_mean("D95_tree")
+    @. D95_tree = ifelse(
+        isnan(D95_tree),
+        growth_form_d95(PET_a, S, a_tree, b_tree, S_half, D95_min),
+        D95_tree,
+    )
+    D95_grass = state_mean("D95_grass")
+    @. D95_grass = ifelse(
+        isnan(D95_grass),
+        growth_form_d95(PET_a, S, a_grass, b_grass, S_half, D95_min),
+        D95_grass,
+    )
+    return @. rooting_depth_from_d95(D95_tree, D95_grass, tree_share, model)
+end
+
+"""
+    mean_state(path, varnames, surface_space, regridder_kwargs; compose_function = identity)
+
+The mean over the states of the NetCDF file at `path` of `compose_function` of the arrays of
+its variables `varnames`, regridded to `surface_space`, NaN where the file has no data; the
+only state of a file without time.
+"""
+function mean_state(
+    path,
+    varnames,
+    surface_space,
+    regridder_kwargs;
+    compose_function = identity,
+)
+    data_handler = DataHandling.DataHandler(
+        path,
+        varnames,
+        surface_space;
+        regridder_type = :InterpolationsRegridder,
+        regridder_kwargs,
+        compose_function,
+    )
+    dates = DataHandling.available_dates(data_handler)
+    isempty(dates) && return copy(DataHandling.regridded_snapshot(data_handler))
+    total = ClimaCore.Fields.zeros(surface_space)
+    for date in dates
+        total .+= DataHandling.regridded_snapshot(data_handler, date)
+    end
+    return total ./ length(dates)
 end
 
 

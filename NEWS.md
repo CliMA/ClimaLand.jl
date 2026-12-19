@@ -2,6 +2,22 @@ ClimaLand.jl Release Notes
 ========================
 main
 ----
+- ![][badge-✨feature] ![][badge-🔥behavioralΔ] Add `ClimateRootingDepth`, the new default
+  rooting depth of `ZhouOptimalLAIModel` (and so of `PrognosticCarbonModel`), which follows
+  the simulated climate and tree share rather than the CLM map: the D95 of trees and of
+  grasses, new state variables, relax over 10 years and 1 year (`rooting_depth_tau_tree`,
+  `rooting_depth_tau_grass`) to their values for the annual potential evaporation and the
+  storage index of Schenk and Jackson (2009), and are weighted by the tree share. Pass
+  `rooting_depth = clm_rooting_depth(surface_space)` for the CLM map. The default rooting
+  depth of `PrescribedBiomassModel` becomes a fixed map of the climate rooting depth
+  (`climate_rooting_depth_map`), in equilibrium with the climate of the spun-up optimal-LAI
+  state and weighted by the CLM tree share; it adds no state. `PrescribedBiomassModel` also
+  accepts a `ClimateRootingDepth`, with a tree share. New diagnostic `rootd`. Retune, against
+  the global long-run leaderboard with the perched water table, the optimal-LAI and root
+  respiration parameters, the rooting-depth coefficients, and parameters shared with
+  prescribed LAI (soil CO2, moisture stress, dry soil layer, soil and canopy roughness, leaf
+  drag, snow albedo and cover, and the new `emissivity_bare_soil` entry, 0.914).
+  PR [#2008](https://github.com/CliMA/ClimaLand.jl/pull/2008)
 
 v1.17.3
 ----

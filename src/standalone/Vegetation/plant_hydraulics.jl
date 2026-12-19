@@ -469,7 +469,7 @@ function root_water_flux_per_ground_area!(
     p::NamedTuple,
     t,
 ) where {FT}
-    rooting_depth = canopy.biomass.rooting_depth
+    rooting_depth = get_rooting_depth(p, canopy.biomass)
     (; conductivity_model,) = model.parameters
     LAI = p.canopy.biomass.area_index.leaf
     RAI = p.canopy.biomass.area_index.root

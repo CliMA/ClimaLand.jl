@@ -163,7 +163,7 @@ By default, the stem and root area indices follow $\text{LAI}_{\max}$ (`SAI = Ar
 \end{aligned}
 ```
 
-Grasses have little stem area, as they have no wood, but more root area per unit of leaf area than trees. SAI is set to zero where the canopy is absent (LAI + SAI < 0.05). SAI and RAI can also be prescribed, as scalars or fields. The prescribed-LAI biomass model, given a maximum LAI such as that of MODIS, uses the same factors with the tree share of the CLM surface data. The canopy height and the rooting depth are those of the CLM surface data, as for prescribed LAI.
+Grasses have little stem area, as they have no wood, but more root area per unit of leaf area than trees. SAI is set to zero where the canopy is absent (LAI + SAI < 0.05). SAI and RAI can also be prescribed, as scalars or fields. The prescribed-LAI biomass model, given a maximum LAI such as that of MODIS, uses the same factors with the tree share of the CLM surface data. The canopy height is that of the CLM surface data, as for prescribed LAI; the rooting depth follows the climate (see Climate Rooting Depth).
 
 ## Growing-Season Climate
 
@@ -193,7 +193,42 @@ where we have:
 - the seasonal maximum LAI that a C3 tree canopy would reach, $L_{\mathrm{tree}}$ (m² m⁻²): $\text{LAI}_{\max}$ of a pure C3 canopy ($f_{\mathrm{C3}} = 1$), with the leaf cost of trees, $z_{\mathrm{tree}}$, scaled by the season (see Leaf Cost)
 - the number of dry months of the growing season, $n_{\mathrm{dry}}$, and its mean air temperature, $T_{\mathrm{gs}}$ (°C), see Growing-Season Climate
 
-Trees need water through the dry season and enough productivity to pay for their canopy; grasses take over where the dry season is long. The coefficients, with the leaf costs, the maintenance share, $\sigma$ and the tree leaf retention, were calibrated in an offline emulator of the model (226 natural-vegetation points of a global 8° grid, 2008 ERA5) against MODIS LAI and the tree share of the natural vegetation in the CLM5 surface data. Nothing in $f_{\mathrm{tree}}$ depends on the simulated LAI, so there is no feedback through the leaf cost. In this mode, $f_{\mathrm{tree}}$ is also the tree share of the C3/C4 competition.
+Trees need water through the dry season and enough productivity to pay for their canopy; grasses take over where the dry season is long. The coefficients, with the leaf costs, the maintenance share, $\sigma$ and the tree leaf retention, were calibrated in an offline emulator of the model (226 natural-vegetation points of a global 8° grid, 2008 ERA5) against MODIS LAI and the tree share of the natural vegetation in the CLM5 surface data. The leaf costs, the maintenance share, $\sigma$ and $f_{0,\max}$ were then retuned against the global long runs (ERA5 energy fluxes, carbon fluxes and LAI) with the perched water table. Nothing in $f_{\mathrm{tree}}$ depends on the simulated LAI, so there is no feedback through the leaf cost. In this mode, $f_{\mathrm{tree}}$ is also the tree share of the C3/C4 competition.
+
+## Climate Rooting Depth
+
+By default (`rooting_depth = ClimateRootingDepth{FT}(toml_dict)`), the rooting depth follows the simulated climate and tree share rather than a map; the CLM map can be prescribed instead (`rooting_depth = clm_rooting_depth(surface_space)`). Roots go deep where the soil must carry the water of the wet season over to the dry season. Ecosystem rooting depths rise with the potential evaporation and are deeper under woody plants than under grasses [SchenkJackson2002](@cite), and deep roots are most common in warm, seasonally dry climates [SchenkJackson2005](@cite). Following the global model of [SchenkJackson2009](@citet), the depth above which 95% of the roots lie, $D_{95}$, of trees and of grasses relaxes to its value for the climate,
+
+```math
+D_{95,k}^{*} = \max\left(D_{\min},\ \text{PET}_a \left(a_k + b_k \, U\right)\right), \qquad U = \frac{1}{1 + \left(\dfrac{S + 0.001\ \text{m}}{S_{1/2}}\right)^{-6}},
+```
+
+with $k$ trees or grasses, and the storage index
+
+```math
+S = \max\left(W_{\mathrm{def}} + \min\left(P_a - \text{PET}_a,\ 0\right),\ 0\right),
+```
+
+the smaller of the dry-season deficit and the wet-season surplus. Here we have:
+- the annual potential evaporation, $\text{PET}_a$, and precipitation, $P_a$ (m yr⁻¹), from `PET_annual` and `precip_annual`
+- the dry-season deficit, $W_{\mathrm{def}}$ (m yr⁻¹), the yearly sum of the excess of the 30-day PET over the 30-day water input, $\max(\text{PET}_{30} - W_{30},\ 0)$
+- the storage index at which the seasonal term is half its maximum, $S_{1/2}$ (m)
+
+The storage index is small where it is wet all year, as there is no deficit, and in deserts, as there is no surplus to store; it is largest in seasonally dry climates. Each growth form follows its climate value over its own timescale,
+
+```math
+\frac{dD_{95,k}}{dt} = \frac{D_{95,k}^{*} - D_{95,k}}{\tau_k},
+```
+
+about a decade for trees, which build and keep deep roots over years, and about a year for grasses, which re-root within seasons; the yearly totals behind $D_{95,k}^{*}$ already smooth the climate over $\tau_{\mathrm{long}}$. A run starts from the D95 of the optimal-LAI state, or else from their climate values. The tree share weights the depths of trees and grasses, and the depth is capped:
+
+```math
+D_{95} = \min\left(f_{\mathrm{tree}} \, D_{95,\mathrm{tree}} + (1 - f_{\mathrm{tree}}) \, D_{95,\mathrm{grass}},\ D_{\max}\right), \qquad d = D_{95} / 3,
+```
+
+where $d$ is the e-folding depth of the root distribution, $e^{z/d}/d$, above which 95% of the roots lie at $3d$. The tree share is that of the leaf cost: the climate tree share by default, or the prescribed one. The coefficients of trees are those of the savannas and woodlands of Schenk and Jackson (2009). Those of grasses are lower than those of their grasslands, to match the mean $D_{95}$ of 0.9 m of temperate grasslands [SchenkJackson2002](@cite). Both were then scaled, by 0.868 for trees and 1.073 for grasses, to fit the ERA5 latent heat flux of the global long runs. Roots also follow the water table [Fan2017](@cite), which the model ignores: deeper roots draw on a shallow simulated water table in the dry season.
+
+The prescribed-LAI biomass model, `PrescribedBiomassModel`, uses by default a fixed map of this depth, weighted by the tree share of the CLM surface data (`climate_rooting_depth_map(surface_space, toml_dict)`): the depth in equilibrium with the mean climate of the monthly optimal-LAI states (their annual potential evaporation and precipitation, and their 30-day deficits for the dry-season deficit), or with their D95 where they hold them. Where the states have no data, the climate is the climatological precipitation, with the potential evaporation equal to it and no deficit, as for the initial conditions. The map adds no state, as does any other prescribed depth, such as the CLM map (`rooting_depth = clm_rooting_depth(surface_space)`), a scalar or a field. The depth of a prescribed-LAI canopy can also follow the simulated climate (`rooting_depth = ClimateRootingDepth{FT}(toml_dict)`); it then carries the annual precipitation and potential evaporation and the 30-day water input and potential evaporation that the optimal LAI model carries for its own use.
 
 ## C3/C4 Competition
 
@@ -253,6 +288,8 @@ so that it tends to $\tau \bar{f}$, the total of $f$ over the window, with $\bar
 | `VPD_moist_annual`, `moist_days` | $D$ and 1/day, when moist | 1 year | growing | Sum of the VPD, and number of days, of the moist growing season |
 | `degree_days`, `warm_days` | $T - T_f$ and 1/day, above freezing | 1 year | growing | Degree-days and number of days above freezing |
 | `maintenance_days` | $Q_{10}^{(T - T_f - 25)/10}$/day, above freezing | 1 year | growing | Maintenance load, $M$ |
+| `deficit_annual` | $\max(\text{PET}_{30} - W_{30},\ 0)$ / 30 days | 1 year | growing | Dry-season water deficit, $W_{\mathrm{def}}$, with a `ClimateRootingDepth` |
+| `D95_tree`, `D95_grass` | - | - | - | D95 of trees and grasses, which relax toward $D_{95,k}^{*}$ over $\tau_k$, with a `ClimateRootingDepth` |
 | `age` | - | - | - | Time since the start of the simulation, $t_{\mathrm{age}}$ |
 
 The diagnostics `a0d`, `a0a`, `a0c3`, `a0c4` and `pra` output `A0_daily`, `A0_annual`, `A0c3_annual`, `A0c4_annual` and `precip_annual` (the latter in m yr⁻¹).
@@ -276,13 +313,13 @@ The default values are in `toml/default_parameters.toml`.
 | Parameter | Symbol | Name in TOML | Unit | Default |
 | :--- | :---: | :--- | :---: | :---: |
 | Light extinction coefficient | $k$ | `optimal_lai_k` | - | 0.5 |
-| Unit cost of tree leaves, for a year-round season at 25 °C | $z_{\mathrm{tree}}$ | `optimal_lai_z_tree` | mol CO₂ m⁻² yr⁻¹ | 9.92 |
-| Unit cost of grass leaves, for a year-round season at 25 °C | $z_{\mathrm{grass}}$ | `optimal_lai_z_grass` | mol CO₂ m⁻² yr⁻¹ | 154 |
-| Maintenance share of the leaf cost (the rest, $1 - f_m$, is construction) | $f_m$ | `optimal_lai_maintenance_share` | - | 0.43 |
+| Unit cost of tree leaves, for a year-round season at 25 °C | $z_{\mathrm{tree}}$ | `optimal_lai_z_tree` | mol CO₂ m⁻² yr⁻¹ | 7.89 |
+| Unit cost of grass leaves, for a year-round season at 25 °C | $z_{\mathrm{grass}}$ | `optimal_lai_z_grass` | mol CO₂ m⁻² yr⁻¹ | 163 |
+| Maintenance share of the leaf cost (the rest, $1 - f_m$, is construction) | $f_m$ | `optimal_lai_maintenance_share` | - | 0.33 |
 | Temperature sensitivity of leaf maintenance | $Q_{10}$ | `optimal_lai_maintenance_q10` | - | 2 |
-| Ratio of the yearly sum of LAI to that of a square wave holding $\text{LAI}_{\max}$ over the growing season | $\sigma$ | `optimal_lai_sigma` | - | 1.09 |
+| Ratio of the yearly sum of LAI to that of a square wave holding $\text{LAI}_{\max}$ over the growing season | $\sigma$ | `optimal_lai_sigma` | - | 1.03 |
 | Smoothing factor, the inverse of the response time of LAI in days (about 5 days) | $\alpha$ | `optimal_lai_alpha` | - | 0.202 |
-| Fraction of the precipitation available for transpiration at the energy–water transition | $f_{0,\max}$ | `optimal_lai_f0_max` | - | 0.65 |
+| Fraction of the precipitation available for transpiration at the energy–water transition | $f_{0,\max}$ | `optimal_lai_f0_max` | - | 0.724 |
 | Fraction of $\text{LAI}_{\max}$ that trees keep through the unfavourable season | $f_r$ | `optimal_lai_tree_retention` | - | 0.5 |
 | Smoothing timescale of the yearly running totals (2 years) | $\tau_{\mathrm{long}}$ | `optimal_lai_tau_long_term` | s | 6.3072 × 10⁷ |
 
@@ -315,6 +352,20 @@ The C3/C4 competition, with the coefficients fitted by Lavergne et al. (2022) an
 | Offset of the tree-cover relation, so that the cover vanishes below a threshold GPP | $c_{tc}$ | `optimal_lai_tc_c` | - | -7.72 |
 | C3 GPP at canopy closure | $g_{\mathrm{ref}}$ | `optimal_lai_tc_gpp_ref` | kg C m⁻² yr⁻¹ | 2.8 |
 
+The climate rooting depth, with the coefficients of trees from Schenk and Jackson (2009) scaled to fit the global latent heat flux:
+
+| Parameter | Symbol | Name in TOML | Unit | Default |
+| :--- | :---: | :--- | :---: | :---: |
+| Factor of the annual PET in the D95 of trees | $a_{\mathrm{tree}}$ | `rooting_depth_a_tree` | yr | 1.062 |
+| Factor of the annual PET in the D95 of trees at a large storage index | $b_{\mathrm{tree}}$ | `rooting_depth_b_tree` | yr | 0.957 |
+| Factor of the annual PET in the D95 of grasses | $a_{\mathrm{grass}}$ | `rooting_depth_a_grass` | yr | 0.429 |
+| Factor of the annual PET in the D95 of grasses at a large storage index | $b_{\mathrm{grass}}$ | `rooting_depth_b_grass` | yr | 0.536 |
+| Storage index at which the seasonal term is half its maximum | $S_{1/2}$ | `rooting_depth_S_half` | m | 0.3 |
+| Minimum D95 | $D_{\min}$ | `rooting_depth_D95_min` | m | 0.3 |
+| Maximum D95 | $D_{\max}$ | `rooting_depth_D95_max` | m | 10 |
+| Timescale of the D95 of trees | $\tau_{\mathrm{tree}}$ | `rooting_depth_tau_tree` | s | 3.1536e8 (10 years) |
+| Timescale of the D95 of grasses | $\tau_{\mathrm{grass}}$ | `rooting_depth_tau_grass` | s | 3.1536e7 (1 year) |
+
 ## Diagnostic Variables
 
 The fields are in `p.canopy.biomass`.
@@ -332,6 +383,7 @@ The fields are in `p.canopy.biomass`.
 | Growing-season VPD | $D_{\mathrm{gs}}$ | Pa | `vpd_gs` | - |
 | Shares of C3 trees, C3 grasses and C4 grasses | $f_{\mathrm{tree}}$, $f_{\mathrm{C3g}}$, $f_{\mathrm{C4g}}$ | - | `composition.tree`, `composition.c3_grass`, `composition.c4_grass` | `ftr`, `fc3g`, `fc4g` |
 | C3 fraction of photosynthesis | $f_{\mathrm{C3}}$ | - | 1 - `composition.c4_grass` | `fc3` |
+| Rooting depth, the e-folding depth of the roots, with a `ClimateRootingDepth` | $d$ | m | `rooting_depth` | `rootd` |
 
 With a prescribed tree share, `ftr` is the tree share of the C3/C4 competition, not the prescribed one.
 
