@@ -176,3 +176,25 @@ end
     @test land_use.irrigation.scale == FT(1.5)
     @test land_use.irrigation.β_min == FT(0.01)
 end
+
+@testset "Map of the climate rooting depth" begin
+    domain = ClimaLand.Domains.SphericalShell(;
+        radius = FT(6378.1e3),
+        depth = FT(50),
+        nelements = (101, 15),
+        dz_tuple = FT.((10.0, 0.05)),
+    )
+    surface_space = domain.space.surface
+    toml_dict = LP.create_toml_dict(FT)
+    depth = ClimaLand.Canopy.climate_rooting_depth_map(surface_space, toml_dict)
+    @test axes(depth) == surface_space
+    model = ClimaLand.Canopy.ClimateRootingDepth{FT}(toml_dict)
+    values = Array(parent(depth))
+    # the points without a state, the ocean among them, take the depth of their
+    # climatological precipitation
+    @test all(isfinite, values)
+    @test all(model.D95_min / 3 .<= values .<= model.D95_max / 3)
+    # roots go deep somewhere (savannas), and are shallow in the tundra
+    @test maximum(values) > 1
+    @test minimum(values) < FT(0.3)
+end

@@ -163,7 +163,7 @@ By default, the stem and root area indices follow $\text{LAI}_{\max}$ (`SAI = Ar
 \end{aligned}
 ```
 
-Grasses have little stem area, as they have no wood, but more root area per unit of leaf area than trees. SAI is set to zero where the canopy is absent (LAI + SAI < 0.05). SAI and RAI can also be prescribed, as scalars or fields. The prescribed-LAI biomass model, given a maximum LAI such as that of MODIS, uses the same factors with the tree share of the CLM surface data. The canopy height is that of the CLM surface data, as for prescribed LAI; so is the rooting depth, unless it follows the climate (see Climate Rooting Depth).
+Grasses have little stem area, as they have no wood, but more root area per unit of leaf area than trees. SAI is set to zero where the canopy is absent (LAI + SAI < 0.05). SAI and RAI can also be prescribed, as scalars or fields. The prescribed-LAI biomass model, given a maximum LAI such as that of MODIS, uses the same factors with the tree share of the CLM surface data. The canopy height is that of the CLM surface data, as for prescribed LAI; the rooting depth follows the climate (see Climate Rooting Depth).
 
 ## Growing-Season Climate
 
@@ -228,7 +228,7 @@ D_{95} = \min\left(f_{\mathrm{tree}} \, D_{95,\mathrm{tree}} + (1 - f_{\mathrm{t
 
 where $d$ is the e-folding depth of the root distribution, $e^{z/d}/d$, above which 95% of the roots lie at $3d$. The tree share is that of the leaf cost: the climate tree share by default, or the prescribed one. The coefficients of trees are those of the savannas and woodlands of Schenk and Jackson (2009). Those of grasses are lower than those of their grasslands, to match the mean $D_{95}$ of 0.9 m of temperate grasslands [SchenkJackson2002](@cite). Both were then scaled, by 0.868 for trees and 1.073 for grasses, to fit the ERA5 latent heat flux of the global long runs. Roots also follow the water table [Fan2017](@cite), which the model ignores: deeper roots draw on a shallow simulated water table in the dry season.
 
-The prescribed-LAI biomass model can use the same rooting depth (`PrescribedBiomassModel{FT}(domain, LAI, maxLAI, toml_dict; rooting_depth = ClimateRootingDepth{FT}(toml_dict))`), weighted by the tree share of the CLM surface data, as in the prescribed-LAI global long run. It then carries the annual precipitation and potential evaporation and the 30-day water input and potential evaporation that the optimal LAI model carries for its own use.
+The prescribed-LAI biomass model, `PrescribedBiomassModel`, uses by default a fixed map of this depth, weighted by the tree share of the CLM surface data (`climate_rooting_depth_map(surface_space, toml_dict)`): the depth in equilibrium with the mean climate of the monthly optimal-LAI states (their annual potential evaporation and precipitation, and their 30-day deficits for the dry-season deficit), or with their D95 where they hold them. Where the states have no data, the climate is the climatological precipitation, with the potential evaporation equal to it and no deficit, as for the initial conditions. The map adds no state, as does any other prescribed depth, such as the CLM map (`rooting_depth = clm_rooting_depth(surface_space)`), a scalar or a field. The depth of a prescribed-LAI canopy can also follow the simulated climate (`rooting_depth = ClimateRootingDepth{FT}(toml_dict)`); it then carries the annual precipitation and potential evaporation and the 30-day water input and potential evaporation that the optimal LAI model carries for its own use.
 
 ## C3/C4 Competition
 

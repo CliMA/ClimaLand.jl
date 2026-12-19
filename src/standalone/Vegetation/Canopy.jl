@@ -367,7 +367,7 @@ end
         toml_dict::CP.ParamDict;
         SAI::FT = toml_dict["SAI"],
         RAI::FT = toml_dict["RAI"],
-        rooting_depth = clm_rooting_depth(domain.space.surface),
+        rooting_depth = climate_rooting_depth_map(domain.space.surface, toml_dict),
         height =  clm_canopy_height(domain.space.surface),
         tree_share = nothing,
     ) where {FT <: AbstractFloat}
@@ -381,9 +381,11 @@ The following default parameters are used:
 - RAI = 1 (m2/m2) - root area index
 - height = 1m
 
-A `ClimateRootingDepth` as `rooting_depth` also needs the `tree_share` (scalar or
-Field) that weights its trees and grasses; its climate is integrated with the memory
-`"optimal_lai_tau_long_term"` of `toml_dict`.
+The default rooting depth is a fixed map of the climate rooting depth, weighted by the tree
+share of the CLM surface data (`climate_rooting_depth_map`); `clm_rooting_depth` gives the CLM
+map. A `ClimateRootingDepth` as `rooting_depth` makes the depth follow the simulated climate
+and also needs the `tree_share` (scalar or Field) that weights its trees and grasses; its
+climate is integrated with the memory `"optimal_lai_tau_long_term"` of `toml_dict`.
 """
 function PrescribedBiomassModel{FT}(
     domain,
@@ -391,7 +393,7 @@ function PrescribedBiomassModel{FT}(
     toml_dict::CP.ParamDict;
     SAI::FT = toml_dict["SAI"],
     RAI::FT = toml_dict["RAI"],
-    rooting_depth = clm_rooting_depth(domain.space.surface),
+    rooting_depth = climate_rooting_depth_map(domain.space.surface, toml_dict),
     height = clm_canopy_height(domain.space.surface),
     tree_share = nothing,
 ) where {FT <: AbstractFloat}
@@ -422,7 +424,7 @@ end
         tree_share = clm_tree_share(domain.space.surface),
         SAI = area_index_from_max_lai.(maxLAI, tree_share, AreaIndexFromMaxLAI{FT}(toml_dict, "SAI")),
         RAI = area_index_from_max_lai.(maxLAI, tree_share, AreaIndexFromMaxLAI{FT}(toml_dict, "RAI")),
-        rooting_depth = clm_rooting_depth(domain.space.surface),
+        rooting_depth = climate_rooting_depth_map(domain.space.surface, toml_dict; tree_share),
         height = clm_canopy_height(domain.space.surface)
     ) where {FT <: AbstractFloat}
 
@@ -433,9 +435,11 @@ of `ZhouOptimalLAIModel` (`area_index_from_max_lai`): SAI = (tree_share * SAI_co
 + (1 - tree_share) * SAI_coeff_grass) * maxLAI, and likewise for RAI. `maxLAI` may be a scalar or a
 ClimaCore Field (e.g. from `ClimaLand.Canopy.modis_max_lai(domain.space.surface)`),
 and `tree_share` defaults to the tree share of the natural vegetation of the CLM
-surface data (`clm_tree_share`). The tree share also weights the trees and grasses of a
-`ClimateRootingDepth` as `rooting_depth`, whose climate is integrated with the memory
-`"optimal_lai_tau_long_term"` of `toml_dict`.
+surface data (`clm_tree_share`). The tree share also weights the trees and grasses of the
+default rooting depth, a fixed map of the climate rooting depth (`climate_rooting_depth_map`),
+and of a `ClimateRootingDepth` as `rooting_depth`, which follows the simulated climate,
+integrated with the memory `"optimal_lai_tau_long_term"` of `toml_dict`; `clm_rooting_depth`
+gives the CLM map.
 """
 function PrescribedBiomassModel{FT}(
     domain,
@@ -453,7 +457,11 @@ function PrescribedBiomassModel{FT}(
         tree_share,
         AreaIndexFromMaxLAI{FT}(toml_dict, "RAI"),
     ),
-    rooting_depth = clm_rooting_depth(domain.space.surface),
+    rooting_depth = climate_rooting_depth_map(
+        domain.space.surface,
+        toml_dict;
+        tree_share,
+    ),
     height = clm_canopy_height(domain.space.surface),
 ) where {FT <: AbstractFloat}
     plant_area_index = PrescribedAreaIndices(LAI, SAI, RAI)

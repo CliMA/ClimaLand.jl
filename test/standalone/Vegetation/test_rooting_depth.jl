@@ -372,6 +372,87 @@ for FT in (Float32, Float64)
         @test "rootd" ∉ mapped_diagnostics
     end
 
+    @testset "Map of the climate rooting depth, FT = $FT" begin
+        # Monthly states whose PET exceeds the water input by 1600 mol m^-2 in the 30 days
+        # to each of the first 4 months; they hold the D95 of trees, not that of grasses
+        path = joinpath(mktempdir(), "optimal_lai_state.nc")
+        lon = collect(-180.0:10.0:170.0)
+        lat = collect(-90.0:10.0:80.0)
+        months = 1:12
+        NCDatasets.NCDataset(path, "c") do ds
+            NCDatasets.defVar(ds, "lon", lon, ("lon",))
+            NCDatasets.defVar(ds, "lat", lat, ("lat",))
+            NCDatasets.defVar(
+                ds,
+                "time",
+                [DateTime(2008, month, 1) for month in months],
+                ("time",);
+                attrib = ["units" => "days since 2000-01-01 00:00:00"],
+            )
+            state(f) = Float32[f(month) for _ in lon, _ in lat, month in months]
+            for (name, f) in (
+                ("PET_annual", month -> 20000 + 100 * month),
+                ("precip_annual", month -> 20000),
+                ("PET_30d", month -> 1700),
+                ("water_30d", month -> month <= 4 ? 100 : 2000),
+                ("D95_tree", month -> 2.5),
+                ("D95_grass", month -> NaN),
+            )
+                NCDatasets.defVar(ds, name, state(f), ("lon", "lat", "time"))
+            end
+        end
+        surface_space = pt.space.surface
+        tree_share = FT(0.4)
+        depth = Canopy.climate_rooting_depth_map(
+            surface_space,
+            toml_dict;
+            tree_share,
+            state_path = path,
+        )
+        ρ_m_liq = LP.ρ_m_liq(LP.LandParameters(toml_dict))
+        # the climate is the mean of the monthly states
+        PET_annual = 20000 + 100 * 6.5
+        precip_annual = 20000
+        deficit = 4 * 1600 * 365 / 360
+        D95_grass = Canopy.growth_form_d95(
+            FT(PET_annual / ρ_m_liq),
+            FT(
+                Canopy.storage_index(PET_annual, precip_annual, deficit) /
+                ρ_m_liq,
+            ),
+            model.a_grass,
+            model.b_grass,
+            model.S_half,
+            model.D95_min,
+        )
+        @test point(depth) ≈ Canopy.rooting_depth_from_d95(
+            FT(2.5),
+            D95_grass,
+            tree_share,
+            model,
+        ) rtol = 1e-4
+
+        # the default prescribed-LAI depth is the map, with the CLM tree share
+        LAI = TimeVaryingInput((t) -> FT(2))
+        default = Canopy.PrescribedBiomassModel{FT}(
+            pt,
+            LAI,
+            FT(3),
+            toml_dict;
+            height = FT(5),
+        )
+        @test default.rooting_depth isa ClimaCore.Fields.Field
+        @test isempty(ClimaLand.prognostic_vars(default))
+        @test isnothing(default.tree_share)
+        @test point(default.rooting_depth) ≈ point(
+            Canopy.climate_rooting_depth_map(
+                surface_space,
+                toml_dict;
+                tree_share = Canopy.clm_tree_share(surface_space),
+            ),
+        )
+    end
+
     @testset "Deficit from monthly states, FT = $FT" begin
         # The PET exceeds the water input by 10 mol m^-2 in the 30 days to each of the
         # first 4 months
