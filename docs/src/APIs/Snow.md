@@ -33,6 +33,10 @@ ClimaLand.Snow.energy_from_q_l_and_swe
 ClimaLand.Snow.energy_from_T_and_swe
 ClimaLand.Snow.update_snow_cover_fraction!
 update_snow_albedo!
+ClimaLand.Snow.spectral_albedo_contrast
+ClimaLand.Snow.snow_albedo_par
+ClimaLand.Snow.snow_albedo_nir
+ClimaLand.Snow.minimum_snow_albedo
 maximum_snow_cover_fraction!(p, prognostic_land_components)
 maximum_snow_cover_fraction!(
     p,

@@ -833,13 +833,14 @@ end
     snow_frac = p.snow.snow_cover_fraction
     α_soil = p.soil.PAR_albedo
     α_snow = p.snow.α_snow
+    δ_sp = ClimaLand.Snow.spectral_albedo_contrast(land.snow.parameters.α_snow)
     f_lake = p.lake_fraction
     α_lake = p.lake.albedo
     @test all(
         parent(
             @. p.α_ground.PAR - (
                 p.bare_soil_fraction * α_soil +
-                snow_frac * α_snow +
+                snow_frac * ClimaLand.Snow.snow_albedo_par(α_snow, δ_sp) +
                 f_lake * α_lake
             )
         )[:][land_mask] .≈ 0,
@@ -849,7 +850,7 @@ end
         parent(
             @. p.α_ground.NIR - (
                 p.bare_soil_fraction * α_soil +
-                snow_frac * α_snow +
+                snow_frac * ClimaLand.Snow.snow_albedo_nir(α_snow, δ_sp) +
                 f_lake * α_lake
             )
         )[:][land_mask] .≈ 0,

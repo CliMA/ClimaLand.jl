@@ -2,6 +2,15 @@ ClimaLand.jl Release Notes
 ========================
 main
 ----
+- ![][badge-✨feature] ![][badge-🔥behavioralΔ] `ZenithAngleAlbedoModel` now
+  has a larger snow albedo in the PAR band than in the NIR band, with the
+  relative contrast `snow_spectral_albedo_contrast` (default 0.15), and a
+  minimum albedo that decreases from `alpha_0` to `alpha_0_warm` (default 0.64)
+  over the `snow_albedo_temp_range` (default 1.15 K) below freezing. The
+  defaults of `alpha_0` and `delta_alpha` changed from 0.59 and 0.40 to 0.72
+  and 0.14. Setting `snow_spectral_albedo_contrast = 0` and
+  `alpha_0_warm = alpha_0` removes the two dependencies.
+  PR [#2026](https://github.com/CliMA/ClimaLand.jl/pull/2026)
 
 v1.17.3
 ----

@@ -331,6 +331,7 @@ for FT in (Float32, Float64)
                 z_snow = depth,
                 ρ_snow = ρ_snow,
                 snow_cover_fraction = scf,
+                T = FT.(range(265, 275, length(depth))),
             ),
             drivers = (; cosθs = FT(0.5)),
         )
@@ -367,5 +368,68 @@ for FT in (Float32, Float64)
                 @test maximum(α_snow) <= FT(1)
             end
         end
+
+        # The PAR and NIR snow albedos average to the broadband albedo
+        m = Snow.ZenithAngleAlbedoModel(toml_dict)
+        @test Snow.spectral_albedo_contrast(m) === m.δ_sp
+        @test Snow.spectral_albedo_contrast(
+            Snow.ConstantAlbedoModel(FT(0.8)),
+        ) === FT(0)
+        @test Snow.snow_albedo_par(FT(0.6), FT(0.15)) ≈ FT(0.69)
+        @test Snow.snow_albedo_nir(FT(0.6), FT(0.15)) ≈ FT(0.51)
+        for α in FT.((0, 0.2, 0.72, 0.95, 1)), δ_sp in FT.((0, 0.15, 1))
+            α_par = @inferred Snow.snow_albedo_par(α, δ_sp)
+            α_nir = @inferred Snow.snow_albedo_nir(α, δ_sp)
+            @test α <= α_par <= 1
+            @test 0 <= α_nir <= α
+            @test (α_par + α_nir) / 2 ≈ α
+            iszero(δ_sp) && @test α_par === α_nir === α
+        end
+
+        # The minimum albedo is α_0 at T_freeze - ΔT and below, α_0_warm at
+        # T_freeze and above, and has zero slope at both ends of the transition
+        (; α_0, α_0_warm, ΔT) = m
+        _T_freeze = LP.T_freeze(param_set)
+        _ρ_l = LP.ρ_cloud_liq(param_set)
+        α_0_eff(T) = Snow.minimum_snow_albedo(T, α_0, α_0_warm, ΔT, _T_freeze)
+        @test (@inferred α_0_eff(_T_freeze - 2 * ΔT)) === α_0
+        @test α_0_eff(_T_freeze - ΔT) ≈ α_0
+        @test α_0_eff(_T_freeze - ΔT / 2) ≈ (α_0 + α_0_warm) / 2
+        @test α_0_eff(_T_freeze) ≈ α_0_warm
+        @test α_0_eff(_T_freeze + 1) ≈ α_0_warm
+        δT = ΔT / 100
+        @test abs(α_0_eff(_T_freeze - ΔT + δT) - α_0) / δT <
+              abs(α_0_warm - α_0) / ΔT / 10
+        @test abs(α_0_eff(_T_freeze - δT) - α_0_warm) / δT <
+              abs(α_0_warm - α_0) / ΔT / 10
+
+        update_snow_albedo!(α_snow, m, nothing, p, 0.0, param_set)
+        @test all(
+            @. α_snow ≈ clamp(
+                min(1 - m.β * (ρ_snow / _ρ_l - m.x0), 1) *
+                (α_0_eff(p.snow.T) + m.Δα * exp(-m.k * FT(0.5))),
+                0,
+                1,
+            )
+        )
+
+        @test_throws AssertionError Snow.ZenithAngleAlbedoModel(
+            FT(0.72),
+            FT(0.14),
+            FT(1.96);
+            δ_sp = FT(1.01),
+        )
+        @test_throws AssertionError Snow.ZenithAngleAlbedoModel(
+            FT(0.72),
+            FT(0.14),
+            FT(1.96);
+            α_0_warm = FT(-1),
+        )
+        @test_throws AssertionError Snow.ZenithAngleAlbedoModel(
+            FT(0.72),
+            FT(0.14),
+            FT(1.96);
+            ΔT = FT(0),
+        )
     end
 end
