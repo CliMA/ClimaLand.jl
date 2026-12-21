@@ -44,7 +44,7 @@ steps:
   # when a PR is labeled ONLY "long run opt lai" (that label runs just the
   # prognostic-LAI group below), so each label triggers exactly one mode.
   - group: "Global Land Models"
-    if: build.env("LONGER_RUN") == null == null && (build.source == "schedule" || !(build.pull_request.labels includes "long run opt lai") || build.pull_request.labels includes "Run long runs")
+    if: build.env("LONGER_RUN") == null && (build.source == "schedule" || !(build.pull_request.labels includes "long run opt lai") || build.pull_request.labels includes "Run long runs")
     steps:
 
       - label: ":snow_capped_mountain: Snowy Land + P Model"
@@ -94,7 +94,7 @@ steps:
   # build so the standard weekly long runs cover BOTH prescribed and prognostic
   # LAI, and on demand when a PR carries the "long run opt lai" label.
   - group: "Optimal LAI Global Land Model"
-    if: build.env("LONGER_RUN") == null  == null && (build.source == "schedule" || build.pull_request.labels includes "long run opt lai")
+    if: build.env("LONGER_RUN") == null && (build.source == "schedule" || build.pull_request.labels includes "long run opt lai")
     steps:
 
       - label: ":seedling: Snowy Land + P Model (Optimal LAI)"
