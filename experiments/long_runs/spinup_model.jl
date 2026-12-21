@@ -67,8 +67,8 @@ domain =
     ClimaLand.Domains.global_box_domain(FT; context, mask_threshold = FT(0.99))
 toml_dict = LP.create_toml_dict(FT)
 
-start_date = DateTime("2000-03-01")
-stop_date = DateTime("2099-03-01")
+start_date = DateTime("2000-01-01")
+stop_date = DateTime("2099-01-01")
 
 model = setup_model(FT, Δt, domain, toml_dict);
 diagnostics = ClimaLand.default_diagnostics(
