@@ -223,7 +223,8 @@ function soil_vangenuchten_parameters(
     # Set missing values to the mean. For Ksat, we use the mean in log space.
     μ = FT(-5.08)
     K_sat .= masked_to_value.(K_sat, soil_params_mask, 10.0^μ)
-    K_sat .= max.(K_sat, sqrt(eps(FT)))
+    # Physical floor (m/s), below every value in the K_sat maps; independent of FT
+    K_sat .= max.(K_sat, FT(1e-8))
 
     ν .= masked_to_value.(ν, soil_params_mask, 0.47)
 
@@ -327,7 +328,8 @@ function rosetta_soil_vangenuchten_parameters(
     # Set missing values to the mean. For Ksat, we use the mean in log space.
     μ = FT(-5.4)
     K_sat .= masked_to_value.(K_sat, 10.0^μ)
-    K_sat .= max.(K_sat, sqrt(eps(FT)))
+    # Physical floor (m/s), below every value in the K_sat maps; independent of FT
+    K_sat .= max.(K_sat, FT(1e-8))
     K_sat .= min.(K_sat, FT(5e-5))
 
     ν .= masked_to_value.(ν, 0.44)
