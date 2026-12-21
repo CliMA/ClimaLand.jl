@@ -44,7 +44,7 @@ steps:
   # when a PR is labeled ONLY "long run opt lai" (that label runs just the
   # prognostic-LAI group below), so each label triggers exactly one mode.
   - group: "Global Land Models"
-    if: build.env("LONGER_RUN") == null && build.env("PERTURBED_RUN") == null && (build.source == "schedule" || !(build.pull_request.labels includes "long run opt lai") || build.pull_request.labels includes "Run long runs")
+    if: build.env("LONGER_RUN") == null && build.env("SPINUP_RUN") == null && (build.source == "schedule" || !(build.pull_request.labels includes "long run opt lai") || build.pull_request.labels includes "Run long runs")
     steps:
 
       - label: ":snow_capped_mountain: Snowy Land + P Model"
@@ -57,7 +57,7 @@ steps:
           - "snowy_land_pmodel_longrun_gpu/*pdf"
         agents:
           slurm_gpus: 1
-          slurm_time: 3:00:00
+          slurm_time: 2:00:00
         env:
           CLIMACOMMS_DEVICE: "CUDA"
 
@@ -73,7 +73,7 @@ steps:
         artifact_paths: "soil_longrun_gpu/*png"
         agents:
           slurm_gpus: 1
-          slurm_time: 3:00:00
+          slurm_time: 1:00:00
         env:
           CLIMACOMMS_DEVICE: "CUDA"
 
@@ -94,7 +94,7 @@ steps:
   # build so the standard weekly long runs cover BOTH prescribed and prognostic
   # LAI, and on demand when a PR carries the "long run opt lai" label.
   - group: "Optimal LAI Global Land Model"
-    if: build.env("LONGER_RUN") == null && build.env("PERTURBED_RUN") == null && (build.source == "schedule" || build.pull_request.labels includes "long run opt lai")
+    if: build.env("LONGER_RUN") == null && build.env("SPINUP_RUN") == null && (build.source == "schedule" || build.pull_request.labels includes "long run opt lai")
     steps:
 
       - label: ":seedling: Snowy Land + P Model (Optimal LAI)"
@@ -112,33 +112,18 @@ steps:
           CLIMACOMMS_DEVICE: "CUDA"
           PROGNOSTIC_LAI: ""
 
-  - group: "Perturbed Low-res Global Land Models"
-    if: build.env("PERTURBED_RUN") != null
+  - group: "Spinup default model"
+    if: build.env("SPINUP_RUN") != null
     steps:
-
-      - label: ":snow_capped_mountain: Low-Res Snowy Land Perturbed Temperature"
+      - label: "Snowy Land, 100 years"
+        key: "snowy_land_spinup_run"
         command:
-          - julia --color=yes --project=.buildkite experiments/long_runs/low_res_snowy_land_temp.jl
-        artifact_paths:
-          - "lowres_snowy_land_longrun_temp_gpu/*png"
+          - julia --color=yes --project=.buildkite experiments/long_runs/spinup_model.jl
         agents:
           slurm_gpus: 1
-          slurm_time: 3:00:00
+          slurm_time: 20:00:00
         env:
           CLIMACOMMS_DEVICE: "CUDA"
-          PERTURBED_RUN: ""
-
-      - label: ":snow_capped_mountain: Low-Res Snowy Land Perturbed RH"
-        command:
-          - julia --color=yes --project=.buildkite experiments/long_runs/low_res_snowy_land_rh.jl
-        artifact_paths:
-          - "lowres_snowy_land_longrun_rh_gpu/*png"
-        agents:
-          slurm_gpus: 1
-          slurm_time: 3:00:00
-        env:
-          CLIMACOMMS_DEVICE: "CUDA"
-          PERTURBED_RUN: ""
 
   - group: "Longer runs of Global Land Models"
     if: build.env("LONGER_RUN") != null
@@ -152,7 +137,7 @@ steps:
           - "snowy_land_pmodel_longrun_gpu/*csv"
         agents:
           slurm_gpus: 1
-          slurm_time: 15:00:00
+          slurm_time: 6:00:00
         env:
           CLIMACOMMS_DEVICE: "CUDA"
           LONGER_RUN: ""
@@ -165,7 +150,7 @@ steps:
           - "snowy_land_pmodel_opt_lai_longrun_gpu/*csv"
         agents:
           slurm_gpus: 1
-          slurm_time: 15:00:00
+          slurm_time: 10:00:00
         env:
           CLIMACOMMS_DEVICE: "CUDA"
           LONGER_RUN: ""
@@ -177,7 +162,7 @@ steps:
         artifact_paths: "soil_longrun_gpu/*png"
         agents:
           slurm_gpus: 1
-          slurm_time: 15:00:00
+          slurm_time: 5:00:00
         env:
           CLIMACOMMS_DEVICE: "CUDA"
           LONGER_RUN: ""
