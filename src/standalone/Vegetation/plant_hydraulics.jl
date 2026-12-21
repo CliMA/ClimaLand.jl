@@ -196,7 +196,8 @@ hydraulic_height(
 Computes the harmonic mean of x >=0 and y >=0; returns zero if either
 x or y are zero.
 """
-harmonic_mean(x::FT, y::FT) where {FT} = x * y / max(x + y, eps(FT))
+harmonic_mean(x::FT, y::FT) where {FT} =
+    iszero(x + y) ? zero(FT) : x * y / (x + y)
 
 """
     water_flux(
