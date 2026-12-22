@@ -8,12 +8,12 @@ git-tree-sha1 = "26431b5ef33f2f591685e5af97799f2c0313d88b"
 
 
 [frost_table_ic]
-git-tree-sha1 = "f42f8e1658c71e153f998551e22751ba883baf88"
+git-tree-sha1 = "12ad854aa0109508e3522e6f7bbab465eaeb2844"
 
     [[frost_table_ic.download]]
-    sha256 = "b5151553b34c73fc1b490455f0c48b33644eab2111734b81e17be12b5085b29d"
-    size = 3515052
-    url = "https://caltech.box.com/shared/static/0mm7znq9gaptsq02piuny1iq3fbh6bji.gz"
+    sha256 = "d4570697b49bc287a9ed7ba2df1c24a09a75efc16408782d025fbe33da600e61"
+    size = 3538404
+    url = "https://caltech.box.com/shared/static/n1agwlkfubfoqc1eys1i8fiy4wk5jeeh.gz"
 
 [grace]
 git-tree-sha1 = "8c88b9173eb593cff61b181aa15cd17eeb1c9520"
