@@ -253,6 +253,18 @@ type = "float"
 description = "Value of relative snow density ρ_snow/ρ_liq at which snow density begins to decrease albedo, ∈ [0,1]"
 tag = "ZenithAngleAlbedoModel"
 
+["snow_spectral_albedo_contrast"]
+value = 0.0
+type = "float"
+description = "Relative contrast between the PAR and NIR snow albedo, ∈ [0,1]"
+tag = "ZenithAngleAlbedoModel"
+
+["alpha_0_warm"]
+value = 0.8
+type = "float"
+description = "Value of alpha_0 for snow at the freezing temperature, ∈ [0,1]"
+tag = "ZenithAngleAlbedoModel"
+
 ["delta_S"]
 value = 0.1
 type = "float"

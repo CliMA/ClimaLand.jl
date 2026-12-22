@@ -234,5 +234,38 @@ for FT in (Float32, Float64)
                 @test all(α .=== parent(p_l.SW_u) ./ parent(p_l.drivers.SW_d))
             end
         end
+
+        # Snow at the freezing temperature is darker than cold snow by
+        # α_0 - α_0_warm (the daytime forcing of the last iteration is active)
+        snow_params = land.snow.parameters
+        function snow_albedo_at(T)
+            Y_l.snow.U .= ClimaLand.Snow.energy_from_T_and_swe(
+                FT(0.5),
+                T,
+                snow_params.ΔS,
+                snow_params.earth_param_set,
+            )
+            set_land_cache!(p_l, Y_l, FT(0))
+            update_land_imp!(p_l, Y_l, FT(0))
+            return copy(parent(p_l.snow.α_snow))
+        end
+        (; α_0, α_0_warm) = snow_params.α_snow
+        α_cold = snow_albedo_at(FT(260))
+        α_warm = snow_albedo_at(LP.T_freeze(snow_params.earth_param_set))
+        @test all(α_cold .- α_warm .≈ α_0 - α_0_warm)
+
+        # The snow-covered ground reflects more PAR than NIR
+        @test all(parent(p_l.α_ground.PAR) .> parent(p_l.α_ground.NIR))
+
+        # Energy conservation: the net radiation at the top of the canopy
+        # equals the sum of the canopy, soil, and snow net radiation
+        rt = p_l.canopy.radiative_transfer
+        R_n_top =
+            @. rt.par_d + rt.nir_d - p_l.SW_u + p_l.drivers.LW_d - p_l.LW_u
+        R_n_components =
+            @. rt.SW_n + rt.LW_n - p_l.bare_soil_fraction * p_l.soil.R_n -
+               p_l.snow.snow_cover_fraction * p_l.snow.R_n
+        @test maximum(abs, parent(R_n_top) .- parent(R_n_components)) <
+              (FT === Float32 ? FT(5e-4) : FT(1e-10))
     end
 end

@@ -111,15 +111,26 @@ end
 """
     ZenithAngleAlbedoModel{FT <: AbstractFloat} <: AbstractAlbedoModel{FT}
 
-Establishes the albedo parameterization where albedo
-depends on the cosine of the zenith angle of the sun, as
+Establishes the albedo parameterization where the broadband albedo
+depends on the cosine of the zenith angle of the sun, the snow density,
+and the bulk snow temperature, as
 
-``\\alpha = f(x) [\\alpha_0 + \\Delta\\alpha \\cdot \\text{exp}(-k\\cos(\\theta s))]``
+``\\alpha = f(x) [\\alpha_{0,\\text{eff}}(T) + \\Delta\\alpha \\cdot \\text{exp}(-k\\cos(\\theta s))]``
 
-where cos θs is the cosine of the zenith angle, α\\_0, Δα, and k
+where cos θs is the cosine of the zenith angle, and Δα and k
 are free parameters. The factor out front is a function of
 x = ρ\\_snow/ρ\\_liq, of the form f(x) = min(1 - β(x-x0), 1). The parameters
 x0 ∈ [0,1] and β ∈ [0,1] are free. Choose β = 0 to remove this dependence on snow density.
+
+The minimum albedo α\\_0,eff changes smoothly from α\\_0, for bulk snow
+temperatures T ≤ T\\_freeze - ΔT, to α\\_0\\_warm at T ≥ T\\_freeze; see
+[`minimum_snow_albedo`](@ref). Choose α\\_0\\_warm = α\\_0 to remove this
+dependence on temperature.
+
+In models with separate PAR and NIR bands, the PAR albedo is larger than
+the broadband albedo by the factor 1 + δ\\_sp, and the NIR albedo is
+correspondingly smaller; see [`snow_albedo_par`](@ref) and
+[`snow_albedo_nir`](@ref). Choose δ\\_sp = 0 for a spectrally uniform albedo.
 
 Note: If this choice is used, the field cosθs must appear in the cache
 p.drivers. This is available through the PrescribedRadiativeFluxes object.
@@ -135,6 +146,12 @@ struct ZenithAngleAlbedoModel{FT} <: AbstractAlbedoModel{FT}
     β::FT
     "Value of relative snow density ρ_snow/ρ_liq at which snow density begins to decrease albedo, ∈ [0,1]"
     x0::FT
+    "Relative contrast between the PAR and NIR snow albedo, ∈ [0,1]"
+    δ_sp::FT
+    "Value of the free parameter α_0 for snow at the freezing temperature, ∈ [0,1]"
+    α_0_warm::FT
+    "Temperature range below freezing over which α_0 changes to α_0_warm (K)"
+    ΔT::FT
 end
 
 function ZenithAngleAlbedoModel(
@@ -143,10 +160,16 @@ function ZenithAngleAlbedoModel(
     k::FT;
     β = FT(0),
     x0 = FT(0.2),
+    δ_sp = FT(0),
+    α_0_warm = α_0,
+    ΔT = FT(1),
 ) where {FT}
     @assert 0 ≤ x0 ≤ 1
     @assert 0 ≤ β ≤ 1
-    ZenithAngleAlbedoModel(α_0, Δα, k, β, x0)
+    @assert 0 ≤ δ_sp ≤ 1
+    @assert 0 ≤ α_0_warm ≤ 1
+    @assert ΔT > 0
+    ZenithAngleAlbedoModel{FT}(α_0, Δα, k, β, x0, δ_sp, α_0_warm, ΔT)
 end
 
 function ZenithAngleAlbedoModel(
@@ -156,8 +179,11 @@ function ZenithAngleAlbedoModel(
     k = toml_dict["k"],
     β = toml_dict["beta"],
     x0 = toml_dict["x0"],
+    δ_sp = toml_dict["snow_spectral_albedo_contrast"],
+    α_0_warm = toml_dict["alpha_0_warm"],
+    ΔT = toml_dict["snow_albedo_temp_range"],
 )
-    return ZenithAngleAlbedoModel(α_0, Δα, k, β = β, x0 = x0)
+    return ZenithAngleAlbedoModel(α_0, Δα, k; β, x0, δ_sp, α_0_warm, ΔT)
 end
 
 """
@@ -863,6 +889,14 @@ function ClimaLand.make_update_aux(model::SnowModel{FT}) where {FT}
             parameters.earth_param_set,
         )
 
+        @. p.snow.T = snow_bulk_temperature(
+            Y.snow.U,
+            Y.snow.S,
+            p.snow.q_l,
+            parameters.ΔS,
+            parameters.earth_param_set,
+        )
+
         update_snow_albedo!(
             p.snow.α_snow,
             parameters.α_snow,
@@ -870,19 +904,11 @@ function ClimaLand.make_update_aux(model::SnowModel{FT}) where {FT}
             p,
             t,
             parameters.earth_param_set,
-        ) # This could depend on ρ_snow
+        ) # This could depend on ρ_snow and T
 
         @. p.snow.κ = snow_thermal_conductivity(
             parameters.κ_snow,
             p.snow.ρ_snow,
-            parameters.earth_param_set,
-        )
-
-        @. p.snow.T = snow_bulk_temperature(
-            Y.snow.U,
-            Y.snow.S,
-            p.snow.q_l,
-            parameters.ΔS,
             parameters.earth_param_set,
         )
 

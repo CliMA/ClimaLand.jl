@@ -9,7 +9,11 @@ export specific_heat_capacity,
     energy_from_T_and_swe,
     update_snow_cover_fraction!,
     phase_change_flux,
-    update_snow_albedo!
+    update_snow_albedo!,
+    spectral_albedo_contrast,
+    snow_albedo_par,
+    snow_albedo_nir,
+    minimum_snow_albedo
 
 """
     update_snow_albedo!(α, m::ConstantAlbedoModel, Y, p, t, earth_param_set)
@@ -29,6 +33,61 @@ function update_snow_albedo!(
 end
 
 """
+    spectral_albedo_contrast(m::AbstractAlbedoModel)
+
+Return the relative contrast `δ_sp` between the PAR and NIR snow albedo of
+the albedo model `m`. It is zero unless `m` is a
+[`ZenithAngleAlbedoModel`](@ref).
+
+See also [`snow_albedo_par`](@ref) and [`snow_albedo_nir`](@ref).
+"""
+spectral_albedo_contrast(::AbstractAlbedoModel{FT}) where {FT} = zero(FT)
+spectral_albedo_contrast(m::ZenithAngleAlbedoModel) = m.δ_sp
+
+"""
+    snow_albedo_par(α_snow, δ_sp)
+
+Return the snow albedo in the PAR band, `min((1 + δ_sp) α_snow, 1)`, given
+the broadband snow albedo `α_snow ∈ [0, 1]` and the spectral contrast
+`δ_sp ∈ [0, 1]`.
+
+See also [`snow_albedo_nir`](@ref).
+"""
+@inline snow_albedo_par(α_snow, δ_sp) = min((1 + δ_sp) * α_snow, one(α_snow))
+
+"""
+    snow_albedo_nir(α_snow, δ_sp)
+
+Return the snow albedo in the NIR band,
+`2 α_snow - snow_albedo_par(α_snow, δ_sp)`, so that `α_snow` is the mean of
+the PAR and NIR albedos: the broadband albedo for equal downwelling PAR and
+NIR fluxes.
+"""
+@inline snow_albedo_nir(α_snow, δ_sp) =
+    2 * α_snow - snow_albedo_par(α_snow, δ_sp)
+
+"""
+    minimum_snow_albedo(T_snow, α_0, α_0_warm, ΔT, T_freeze)
+
+Return the minimum snow albedo of the [`ZenithAngleAlbedoModel`](@ref) at
+the bulk snow temperature `T_snow` [K]. It is `α_0` for
+`T_snow ≤ T_freeze - ΔT` and `α_0_warm` for `T_snow ≥ T_freeze`, with a C¹
+cubic Hermite smoothstep interpolation in between:
+
+    s = clamp(1 - (T_freeze - T_snow) / ΔT, 0, 1),
+    α_0,eff = α_0 + (α_0_warm - α_0) s² (3 - 2s).
+
+Called from [`update_snow_albedo!`](@ref).
+"""
+@inline function minimum_snow_albedo(T_snow, α_0, α_0_warm, ΔT, T_freeze)
+    x = 1 - (T_freeze - T_snow) / ΔT
+    s = clamp(x, zero(x), one(x))
+    # Cubic Hermite smoothstep: unique degree-3 polynomial g(s) = 3s² - 2s³
+    # with g(0) = 0, g(1) = 1, and g'(0) = g'(1) = 0 for a C¹ transition.
+    return α_0 + (α_0_warm - α_0) * s^2 * (3 - 2 * s)
+end
+
+"""
     update_snow_albedo!(α, m::ZenithAngleAlbedoModel, Y, p, t, earth_param_set)
 
 Updates the snow albedo `α` in place with the current albedo,
@@ -44,9 +103,17 @@ function update_snow_albedo!(
 )
     FT = eltype(earth_param_set)
     _ρ_liq = LP.ρ_cloud_liq(earth_param_set)
+    _T_freeze = LP.T_freeze(earth_param_set)
+    # Temperature and density darken complementary regimes: under
+    # MinimumDensityModel (x0 = ρ_min / ρ_liq), the density factor stays 1
+    # when q_l == 0 and darkens wet snow (q_l > 0) or compacted snow under
+    # NeuralDepthModel. The bulk-temperature ramp darkens dry, near-melting
+    # snow across [T_freeze - ΔT, T_freeze].
     @. α =
-        min(1 - m.β * (p.snow.ρ_snow / _ρ_liq - m.x0), 1) *
-        (m.α_0 + m.Δα * exp(-m.k * max(p.drivers.cosθs, eps(FT))))
+        min(1 - m.β * (p.snow.ρ_snow / _ρ_liq - m.x0), 1) * (
+            minimum_snow_albedo(p.snow.T, m.α_0, m.α_0_warm, m.ΔT, _T_freeze) +
+            m.Δα * exp(-m.k * max(p.drivers.cosθs, eps(FT)))
+        )
     @. α = max(min(α, 1), 0)
 end
 

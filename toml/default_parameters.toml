@@ -412,13 +412,13 @@ tag = "PlantHydraulicsParameters"
 # ZenithAngleAlbedoModel parameters
 
 ["alpha_0"]
-value = 0.59
+value = 0.72
 type = "float"
 description = "Free parameter controlling the minimum snow albedo"
 tag = "ZenithAngleAlbedoModel"
 
 ["delta_alpha"]
-value = 0.40
+value = 0.14
 type = "float"
 description = "Free parameter controlling the snow albedo when θs = 90∘"
 tag = "ZenithAngleAlbedoModel"
@@ -439,6 +439,24 @@ tag = "ZenithAngleAlbedoModel"
 value = 0.2
 type = "float"
 description = "Value of relative snow density ρ_snow/ρ_liq at which snow density begins to decrease albedo, ∈ [0,1]"
+tag = "ZenithAngleAlbedoModel"
+
+["snow_spectral_albedo_contrast"]
+value = 0.15
+type = "float"
+description = "Relative contrast between the PAR and NIR snow albedo, ∈ [0,1]"
+tag = "ZenithAngleAlbedoModel"
+
+["alpha_0_warm"]
+value = 0.64
+type = "float"
+description = "Value of alpha_0 for snow at the freezing temperature, ∈ [0,1]"
+tag = "ZenithAngleAlbedoModel"
+
+["snow_albedo_temp_range"]
+value = 1.15
+type = "float"
+description = "Temperature range below freezing over which alpha_0 changes to alpha_0_warm (K)"
 tag = "ZenithAngleAlbedoModel"
 
 ["delta_S"]
