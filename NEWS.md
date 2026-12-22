@@ -2,6 +2,7 @@ ClimaLand.jl Release Notes
 ========================
 main
 ----
+- Updated spun up initial conditions to include the effects of irrigation.
 - ![][badge-✨feature] ![][badge-🔥behavioralΔ] `ZenithAngleAlbedoModel` now
   has a larger snow albedo in the PAR band than in the NIR band, with the
   relative contrast `snow_spectral_albedo_contrast` (default 0.15), and a
