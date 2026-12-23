@@ -109,7 +109,7 @@ function setup_model(
                                     Δt;
                                     prognostic_land_components,
                                     α_snow,
-                                    density = snow_ρ,
+                                    density = ρ_snow,
                                     )
     if prognostic_lai
         # The LandModel constructor uses the prognostic LAI model if no
