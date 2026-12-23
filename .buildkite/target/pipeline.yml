@@ -3,6 +3,7 @@ agents:
   modules: climacommon/2026_11_06-1.13.3 nsight-systems/2024.6.1
 
 env:
+  CLIMA_CUDA_MAX_WAVES: 1
   JULIA_DEPOT_PATH: "${BUILDKITE_BUILD_PATH}/${BUILDKITE_PIPELINE_SLUG}/depot/default"
   OPENBLAS_NUM_THREADS: 1
   SLURM_KILL_BAD_EXIT: 1

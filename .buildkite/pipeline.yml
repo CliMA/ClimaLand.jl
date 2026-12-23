@@ -4,6 +4,7 @@ agents:
   modules: climacommon/2026_10_30-1.13.3
 
 env:
+  CLIMA_CUDA_MAX_WAVES: 1
   JULIA_NVTX_CALLBACKS: gc
   SSL_CERT_FILE: /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem
   OPENBLAS_NUM_THREADS: 1

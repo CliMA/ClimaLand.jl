@@ -4,6 +4,7 @@ agents:
   modules: climacommon/2026_11_06-1.13.3
 
 env:
+  CLIMA_CUDA_MAX_WAVES: 1
   JULIA_CUDA_MEMORY_POOL: "cuda"
 
 # We check for the existence of `LONGER_RUN` to determine whether a `LONGER_RUN`

@@ -4,6 +4,7 @@ agents:
   modules: climacommon/2026_11_06-1.13.3
 
 env:
+  CLIMA_CUDA_MAX_WAVES: 1
   TEST_CALIBRATION: ""
 
 steps:
