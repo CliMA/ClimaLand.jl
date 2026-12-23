@@ -2,6 +2,9 @@ ClimaLand.jl Release Notes
 ========================
 main
 ----
+
+v1.17.4
+----
 - Updated spun up initial conditions to include the effects of irrigation. PR [#2029](https://github.com/CliMA/ClimaLand.jl/pull/2029)
 - ![][badge-✨feature] ![][badge-🔥behavioralΔ] `ZenithAngleAlbedoModel` now
   has a larger snow albedo in the PAR band than in the NIR band, with the
