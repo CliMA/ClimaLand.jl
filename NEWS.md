@@ -2,6 +2,23 @@ ClimaLand.jl Release Notes
 ========================
 main
 ----
+- ![][badge-✨feature] ![][badge-🔥behavioralΔ] The leaderboard is built on the
+  new `LandSimVis.LandModelEvaluation`, which loads and pairs the simulation and
+  observational data of each variable once.
+  `LandSimVis.make_leaderboard_plots(model_eval, output_dir)` makes the standard
+  figures from a folder of diagnostics, the other `LandSimVis.make_*` functions
+  make them one at a time, and the `LandSimVis.plot_*!` functions draw one panel
+  of a figure. File names and the columns of the CSV file are unchanged.
+  - The spinup is counted in calendar months, and a spinup as long as the
+    simulation is an error instead of being ignored.
+  - Only variables saved as monthly averages are compared, sorted by name.
+    Variables without observations over the simulated period are skipped with a
+    warning.
+  - The calibration pipeline leaves out the spinup of its configuration instead
+    of the first 12 months.
+  - The functions `compute_monthly_leaderboard`, `compute_seasonal_leaderboard`,
+    `compute_rmse_boxplots`, `compute_partitioning_leaderboard`, and
+    `compute_water_table_leaderboard` of the plotting extension are removed.
 
 v1.17.4
 ----

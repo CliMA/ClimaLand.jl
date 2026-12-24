@@ -1,3 +1,9 @@
+import CairoMakie
+import ClimaAnalysis
+import ClimaLand.LandSimVis as LandSimVis
+import Dates
+import Statistics
+
 """
     PartitionFraction
 
@@ -241,81 +247,78 @@ function _annual_ratios(dates, sim_num, sim_den, obs_num, obs_den)
 end
 
 """
-    _load_partition_sim_var(sim_dir, short_name, spin_up_months)
+    _partition_components(model_eval, data_source, fraction)
 
-Load a simulation diagnostic, drop the spin up, and convert it to the units the
-observations use.
+Return `(sim, obs)`, dictionaries mapping the short name of every component of
+`fraction` to its monthly simulation and observational `OutputVar`s over the
+same months and land cells.
+
+The components that `data_source` observes come from
+`LandSimVis.monthly_paired_vars`. Prescribed components come from the simulation
+on both sides. `obs` is empty when a component that is not prescribed can't be
+compared.
 """
-function _load_partition_sim_var(sim_dir, short_name, spin_up_months)
-    var = get(sim_dir, short_name)
-    spinup_cutoff = spin_up_months * 31 * 86400.0
-    ClimaAnalysis.times(var)[end] >= spinup_cutoff &&
-        (var = ClimaAnalysis.window(var, "time", left = spinup_cutoff))
-    return preprocess_sim_var(var)
+function _partition_components(model_eval, data_source, fraction)
+    components = union(fraction.numerator, fraction.denominator)
+    obs_components = setdiff(components, fraction.prescribed)
+    has_obs =
+        issubset(
+            obs_components,
+            available_vars(get_data_loader(data_source)),
+        ) && all(
+            c -> !isnothing(
+                LandSimVis.monthly_paired_vars(model_eval, data_source, c),
+            ),
+            obs_components,
+        )
+
+    sim = Dict{String, ClimaAnalysis.OutputVar}()
+    obs = Dict{String, ClimaAnalysis.OutputVar}()
+    for c in components
+        if has_obs && c in obs_components
+            sim[c], obs[c] =
+                LandSimVis.monthly_paired_vars(model_eval, data_source, c)
+        else
+            sim[c] = remove_spinup(
+                load_sim_var(model_eval.diagnostics_path, c),
+                model_eval.spinup,
+            )
+            has_obs && (obs[c] = sim[c])
+        end
+    end
+
+    dates = [ClimaAnalysis.dates(var) for var in values(sim)]
+    first_date, last_date = maximum(first.(dates)), minimum(last.(dates))
+    for vars in (sim, obs)
+        map!(var -> window_dates(var, first_date, last_date), values(vars))
+    end
+    mask_fn = _land_intersection_mask(values(sim)..., values(obs)...)
+    map!(mask_fn, values(sim))
+    map!(mask_fn, values(obs))
+    return sim, obs
 end
 
 """
-    _prepare_partition_row(sim_dir, data_loader, fraction, spin_up_months)
+    _prepare_partition_row(model_eval, data_source, fraction)
 
-Assemble everything the four panels of one leaderboard row need, or `nothing`
-when the simulation does not provide every component of `fraction`.
+Assemble everything the panels of one leaderboard row need, or `nothing` when
+the simulation does not provide every component of `fraction`.
 
 The observed ratio is built only when every component that is not prescribed
-forcing is available from `data_loader`; otherwise the row is model-only.
+forcing can be compared with `data_source`; otherwise the row is model-only.
 """
-function _prepare_partition_row(sim_dir, data_loader, fraction, spin_up_months)
-    components = union(fraction.numerator, fraction.denominator)
-    available = ClimaAnalysis.available_vars(sim_dir)
-    missing_components = setdiff(components, available)
+function _prepare_partition_row(model_eval, data_source, fraction)
+    missing_components = setdiff(
+        union(fraction.numerator, fraction.denominator),
+        monthly_average_names(model_eval.diagnostics_path),
+    )
     if !isempty(missing_components)
-        @info "Skipping $(fraction.short_name): simulation is missing $(join(sort(collect(missing_components)), ", "))"
+        @info "Skipping $(fraction.short_name): simulation is missing $(join(sort(missing_components), ", "))"
         return nothing
     end
 
-    # `Any` valued: windowing returns `OutputVar`s backed by views, whose
-    # concrete type differs from the freshly loaded ones stored here first.
-    sim = Dict{String, Any}(
-        c => _load_partition_sim_var(sim_dir, c, spin_up_months) for
-        c in components
-    )
-    start_date = first(values(sim)).attributes["start_date"]
-
-    obs_components = setdiff(components, fraction.prescribed)
-    has_obs = issubset(obs_components, available_vars(data_loader))
-    obs = Dict{String, Any}()
-    if has_obs
-        for c in obs_components
-            obs_var = get(data_loader, c)
-            ClimaAnalysis.set_reference_date!(obs_var, start_date)
-            obs[c] = obs_var
-        end
-        # Window every field to the period all of them cover, then put the
-        # observations on the simulation grid.
-        all_times = ClimaAnalysis.times.(
-            vcat(collect(values(sim)), collect(values(obs))),
-        )
-        min_time = maximum(first.(all_times))
-        max_time = minimum(last.(all_times))
-        for d in (sim, obs), c in keys(d)
-            d[c] = ClimaAnalysis.window(
-                d[c],
-                "time",
-                left = min_time,
-                right = max_time,
-            )
-        end
-        for c in obs_components
-            obs[c] =
-                ClimaAnalysis.resampled_as(obs[c], sim[c]; nan_threshold = 0.5)
-        end
-        # Prescribed forcing is identical on both sides by construction.
-        for c in fraction.prescribed
-            obs[c] = sim[c]
-        end
-    end
-    intersection_mask = _land_intersection_mask(values(sim)..., values(obs)...)
-    map!(intersection_mask, values(sim))
-    map!(intersection_mask, values(obs))
+    sim, obs = _partition_components(model_eval, data_source, fraction)
+    has_obs = !isempty(obs)
 
     annual(d, names) =
         ClimaAnalysis.average_time(_sum_vars([d[c] for c in names]))
@@ -392,19 +395,6 @@ function _prepare_partition_row(sim_dir, data_loader, fraction, spin_up_months)
 end
 
 """
-    _year_range(var)
-
-Return the years spanned by `var` as a display string, e.g. `"2008-2010"`.
-"""
-function _year_range(var)
-    start_date = Dates.DateTime(var.attributes["start_date"])
-    times = ClimaAnalysis.times(var)
-    y0 = Dates.year(start_date + Dates.Second(round(Int, first(times))))
-    y1 = Dates.year(start_date + Dates.Second(round(Int, last(times))))
-    return y0 == y1 ? "$(y0)" : "$(y0)–$(y1)"
-end
-
-"""
     _fraction_contour_kwargs(row)
 
 Build `more_kwargs` for the SIM panel: fractions live in `[0, 1]`, so the color
@@ -470,18 +460,81 @@ function _no_obs_panel!(position, fraction)
 end
 
 """
-    compute_partitioning_leaderboard(leaderboard_base_path,
-                                     diagnostics_folder_path;
-                                     spin_up_months = 12,
-                                     fractions = PARTITION_FRACTIONS,
-                                     era5_to_clima_names = ERA5_PARTITION_TO_CLIMA_NAMES)
+    _plot_partition_zonal_means!(position, row; header)
 
-Plot a leaderboard of the dimensionless fractions that describe how the model
-partitions energy and water: the evaporative fraction, the surface runoff
-fraction, the evaporative index, and the transpiration fraction.
+Draw the LAT panel of `row`: zonal means of the fractions, banded by the spread
+of the per-cell ratios along each latitude band. The title and the legend are
+drawn only if `header` is true.
+"""
+function _plot_partition_zonal_means!(position, row; header)
+    ax = latitude_axis(
+        position;
+        xlabel = row.fraction.ratio_label,
+        title = header ? "Zonal mean of the annual mean" : "",
+    )
+    sides = Any[(row.sim_zonal, row.sim_zonal_std, SIM_LINE)]
+    row.has_obs &&
+        pushfirst!(sides, (row.obs_zonal, row.obs_zonal_std, OBS_LINE))
+    _limit_to_fraction_range!(
+        ax,
+        (zonal .- spread for (zonal, spread, _) in sides)...,
+        (zonal .+ spread for (zonal, spread, _) in sides)...,
+    )
+    for (zonal, spread, line) in sides
+        _band_zonal_spread!(ax, zonal, spread, row.lats, line.color)
+    end
+    for (zonal, _, line) in sides
+        CairoMakie.lines!(ax, zonal, row.lats; line...)
+    end
+    # Anchored left: the profiles run up against the right edge, where a legend
+    # would sit on top of them.
+    header && CairoMakie.axislegend(ax, position = :lb, framevisible = false)
+    return nothing
+end
 
-The layout matches the annual leaderboards produced by
-`compute_seasonal_leaderboard`. Rows are fractions and columns are
+"""
+    _plot_partition_seasonal_cycle!(position, row; header)
+
+Draw the MON panel of `row`: the global seasonal cycle of the fractions, banded
+by the spread across years, over the published constraint if there is one. The
+title is drawn only if `header` is true.
+"""
+function _plot_partition_seasonal_cycle!(position, row; header)
+    ax = CairoMakie.Axis(
+        position;
+        xlabel = "Month",
+        ylabel = row.fraction.ratio_label,
+        xticks = MONTH_TICKS,
+        title = header ? "Global seasonal cycle" : "",
+    )
+    _plot_partition_reference!(ax, row.fraction.reference)
+    sides = [(row.sim_monthly, row.sim_spread, SIM_LINE)]
+    row.has_obs &&
+        pushfirst!(sides, (row.obs_monthly, row.obs_spread, OBS_LINE))
+    for (monthly, spread, line) in sides
+        _band_interannual_spread!(ax, monthly, spread, line.color)
+    end
+    for (monthly, _, line) in sides
+        CairoMakie.lines!(ax, 1:12, monthly; line...)
+    end
+    CairoMakie.axislegend(ax, position = :rt, framevisible = false)
+    return nothing
+end
+
+"""
+    LandSimVis.make_partitioning_plots(
+        model_eval::LandSimVis.LandModelEvaluation,
+        file_name::AbstractString;
+        fractions = PARTITION_FRACTIONS,
+        data_source::AbstractString = "ERA5Partitioning",
+    )
+
+Save to `file_name` a figure of the dimensionless fractions that describe how
+the model partitions energy and water: the evaporative fraction, the surface
+runoff fraction, the evaporative index, and the transpiration fraction.
+
+The layout matches `LandSimVis.make_annual_plots`. Rows are `fractions` and
+columns are
 
 - `SIM`, the simulated fraction,
 - `ANN`, its bias against observations,
@@ -492,215 +545,75 @@ The layout matches the annual leaderboards produced by
 - `IAV`, the global annual fractions plotted against each other, one point per
   year.
 
-Observations come from ERA5, loaded under the names `era5_to_clima_names` maps.
 Rows whose components the simulation does not output are skipped, and rows with
-no gridded observations show the simulation alone alongside a published global
-constraint.
+no gridded observations in `data_source` show the simulation alone alongside a
+published global constraint. If no row is left, no figure is saved and `nothing`
+is returned.
 """
-function compute_partitioning_leaderboard(
-    leaderboard_base_path,
-    diagnostics_folder_path;
-    spin_up_months = 12,
+function LandSimVis.make_partitioning_plots(
+    model_eval::LandSimVis.LandModelEvaluation,
+    file_name::AbstractString;
     fractions = PARTITION_FRACTIONS,
-    era5_to_clima_names = ERA5_PARTITION_TO_CLIMA_NAMES,
+    data_source::AbstractString = "ERA5Partitioning",
 )
-    sim_dir = ClimaAnalysis.SimDir(diagnostics_folder_path)
-    data_loader = ERA5DataLoader(; era5_to_clima_names)
-
     rows = filter(
         !isnothing,
         [
-            _prepare_partition_row(
-                sim_dir,
-                data_loader,
-                fraction,
-                spin_up_months,
-            ) for fraction in fractions
+            _prepare_partition_row(model_eval, data_source, fraction) for
+            fraction in fractions
         ],
     )
     if isempty(rows)
-        @info "No partitioning fractions could be computed from $diagnostics_folder_path"
+        @info "No partitioning fractions could be computed from $(model_eval.diagnostics_path)"
         return nothing
     end
 
-    groups = ["SIM", "ANN", "LAT", "MON"]
-    any(row -> length(row.years) > _MIN_IAV_YEARS, rows) && push!(groups, "IAV")
-    fig = CairoMakie.Figure(; size = (600 * length(groups), 400 * length(rows)))
-
-    # The title and the column labels go in before any globe panel: adding a
-    # `Label` to a figure that already holds a `GeoAxis` can send GridLayoutBase
-    # into infinite recursion. See MakieOrg/GeoMakie.jl#330.
-    titlelayout = CairoMakie.GridLayout(
-        fig[-1, 1:length(groups)],
-        halign = :center,
-        tellwidth = false,
+    columns = ["SIM", "ANN", "LAT", "MON"]
+    has_iav(row) = length(row.years) > _MIN_IAV_YEARS
+    any(has_iav, rows) && push!(columns, "IAV")
+    fig = labeled_figure(
+        "Energy and water partitioning\nexcluding spin up ($(model_eval.spinup) months)",
+        [row.fraction.ratio_label for row in rows],
+        columns,
     )
-    CairoMakie.Label(
-        titlelayout[1, 1],
-        "Energy and water partitioning\nexcluding spin up ($spin_up_months months)",
-        fontsize = 40,
-    )
-    for (col_idx, group) in enumerate(groups)
-        CairoMakie.Label(
-            fig[0, col_idx],
-            group,
-            tellwidth = false,
-            fontsize = 30,
+    for (i, row) in enumerate(rows)
+        header = i == 1
+        ClimaAnalysis.Visualize.contour2D_on_globe!(
+            CairoMakie.GridLayout(fig[i, 1]),
+            row.sim_ratio;
+            mask = row.mask_fn,
+            more_kwargs = _fraction_contour_kwargs(row),
         )
-    end
-
-    for (row_idx, row) in enumerate(rows)
-        CairoMakie.Label(
-            fig[row_idx, 0],
-            row.fraction.ratio_label,
-            tellheight = false,
-            fontsize = 30,
-        )
-        for (col_idx, group) in enumerate(groups)
-            if group == "SIM"
-                layout = fig[row_idx, col_idx] = CairoMakie.GridLayout()
-                ClimaAnalysis.Visualize.contour2D_on_globe!(
-                    layout,
-                    row.sim_ratio,
-                    mask = row.mask_fn;
-                    more_kwargs = _fraction_contour_kwargs(row),
-                )
-            elseif group == "ANN"
-                if !row.has_obs
-                    _no_obs_panel!(fig[row_idx, col_idx], row.fraction)
-                    continue
-                end
-                layout = fig[row_idx, col_idx] = CairoMakie.GridLayout()
-                ClimaAnalysis.Visualize.plot_bias_on_globe!(
-                    layout,
-                    row.sim_ratio,
-                    row.obs_ratio,
-                    cmap_extrema = row.fraction.bias_extrema,
-                    mask = row.mask_fn,
-                )
-            elseif group == "IAV"
-                if length(row.years) <= _MIN_IAV_YEARS
-                    _no_obs_panel!(fig[row_idx, col_idx], row.fraction)
-                    continue
-                end
-                _plot_interannual!(
-                    fig[row_idx, col_idx],
-                    row.years,
-                    row.sim_annual,
-                    row.obs_annual;
-                    label = row.fraction.ratio_label,
-                    show_title = row_idx == 1,
-                )
-            elseif group == "LAT"
-                ax = CairoMakie.Axis(
-                    fig[row_idx, col_idx],
-                    xlabel = row.fraction.ratio_label,
-                    ylabel = "Latitude (degrees)",
-                    yticks = -90:30:90,
-                    title = row_idx == 1 ? "Zonal mean of the annual mean" : "",
-                )
-                CairoMakie.ylims!(ax, -90, 90)
-                _limit_to_fraction_range!(
-                    ax,
-                    row.sim_zonal .- row.sim_zonal_std,
-                    row.sim_zonal .+ row.sim_zonal_std,
-                    row.has_obs ? row.obs_zonal .- row.obs_zonal_std :
-                    Float64[],
-                    row.has_obs ? row.obs_zonal .+ row.obs_zonal_std :
-                    Float64[],
-                )
-                row.has_obs && _band_zonal_spread!(
-                    ax,
-                    row.obs_zonal,
-                    row.obs_zonal_std,
-                    row.lats,
-                    :black,
-                )
-                _band_zonal_spread!(
-                    ax,
-                    row.sim_zonal,
-                    row.sim_zonal_std,
-                    row.lats,
-                    :firebrick,
-                )
-                row.has_obs && CairoMakie.lines!(
-                    ax,
-                    row.obs_zonal,
-                    row.lats;
-                    color = :black,
-                    linewidth = 4,
-                    label = "OBS",
-                )
-                CairoMakie.lines!(
-                    ax,
-                    row.sim_zonal,
-                    row.lats;
-                    color = :firebrick,
-                    linewidth = 4,
-                    label = "SIM",
-                )
-                # Anchored left: the profiles run up against the right edge,
-                # where a legend would sit on top of them.
-                row_idx == 1 && CairoMakie.axislegend(
-                    ax,
-                    position = :lb,
-                    framevisible = false,
-                )
-            else
-                ax = CairoMakie.Axis(
-                    fig[row_idx, col_idx],
-                    xlabel = "Month",
-                    ylabel = row.fraction.ratio_label,
-                    xticks = (1:12, first.(Dates.monthname.(1:12), 1)),
-                    title = row_idx == 1 ? "Global seasonal cycle" : "",
-                )
-                _plot_partition_reference!(ax, row.fraction.reference)
-                if row.has_obs
-                    _band_interannual_spread!(
-                        ax,
-                        row.obs_monthly,
-                        row.obs_spread,
-                        :black,
-                    )
-                end
-                _band_interannual_spread!(
-                    ax,
-                    row.sim_monthly,
-                    row.sim_spread,
-                    :firebrick,
-                )
-                row.has_obs && CairoMakie.lines!(
-                    ax,
-                    1:12,
-                    row.obs_monthly;
-                    color = :black,
-                    linewidth = 4,
-                    label = "OBS",
-                )
-                CairoMakie.lines!(
-                    ax,
-                    1:12,
-                    row.sim_monthly;
-                    color = :firebrick,
-                    linewidth = 4,
-                    label = "SIM",
-                )
-                CairoMakie.axislegend(ax, position = :rt, framevisible = false)
-            end
+        if row.has_obs
+            ClimaAnalysis.Visualize.plot_bias_on_globe!(
+                CairoMakie.GridLayout(fig[i, 2]),
+                row.sim_ratio,
+                row.obs_ratio;
+                cmap_extrema = row.fraction.bias_extrema,
+                mask = row.mask_fn,
+            )
+        else
+            _no_obs_panel!(fig[i, 2], row.fraction)
+        end
+        _plot_partition_zonal_means!(fig[i, 3], row; header)
+        _plot_partition_seasonal_cycle!(fig[i, 4], row; header)
+        "IAV" in columns || continue
+        if has_iav(row)
+            _plot_interannual!(
+                fig[i, 5],
+                row.years,
+                row.sim_annual,
+                row.obs_annual;
+                label = row.fraction.ratio_label,
+                show_title = header,
+            )
+        else
+            _no_obs_panel!(fig[i, 5], row.fraction)
         end
     end
-
-    # The IAV axis is square, so left to a map-sized column it would sit in the
-    # middle of a blank margin.
-    iav_col = findfirst(==("IAV"), groups)
-    isnothing(iav_col) ||
-        CairoMakie.colsize!(fig.layout, iav_col, CairoMakie.Fixed(420))
-
-    CairoMakie.save(
-        joinpath(leaderboard_base_path, "Partitioning_leaderboard.png"),
-        fig,
-    )
-    return nothing
+    fit_iav_column!(fig, columns)
+    CairoMakie.save(file_name, fig)
+    return fig
 end
 
 """

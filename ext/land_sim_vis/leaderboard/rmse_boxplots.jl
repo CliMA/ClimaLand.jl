@@ -1,9 +1,12 @@
 # Energy and carbon RMSE boxplots: compare ClimaLand against an ILAMB land-hist
 # cohort. "Other-model" RMSE values are inlined from the ILAMB land-hist
 # dashboards (https://www.ilamb.org/land-hist/) and from the LE intercomparison
-# in the CliMA-Land RMSE tracker. ClimaLand RMSE is computed at runtime from
-# the diagnostics directory using the same workflow as
-# `compute_seasonal_leaderboard`.
+# in the CliMA-Land RMSE tracker. ClimaLand RMSE is computed by
+# `annual_global_rmse`.
+
+import CairoMakie
+import ClimaLand.LandSimVis as LandSimVis
+import Statistics
 
 # Convert ET in mm/day to LE in W/m^2 using the latent heat of vaporization
 # (2.45e6 J/kg) and seconds per day.
@@ -15,6 +18,7 @@ const _ENERGY_PANELS = (
         title = "H",
         sim_short_name = "shf",
         data_source = "ERA5",
+        units = "W m⁻²",
         bench = "vs FLUXCOM",
         others = [
             19.1,
@@ -35,6 +39,7 @@ const _ENERGY_PANELS = (
         title = "LE",
         sim_short_name = "lhf",
         data_source = "ERA5",
+        units = "W m⁻²",
         bench = "vs ERA5",
         others = [
             0.529,
@@ -64,6 +69,7 @@ const _ENERGY_PANELS = (
         title = "SWup",
         sim_short_name = "swu",
         data_source = "ERA5",
+        units = "W m⁻²",
         bench = "vs CERESed4.1",
         others = [
             12.7,
@@ -84,6 +90,7 @@ const _ENERGY_PANELS = (
         title = "LWup",
         sim_short_name = "lwu",
         data_source = "ERA5",
+        units = "W m⁻²",
         bench = "vs CERESed4.1",
         others = [12.1, 12.6, 12.3, 13.3, 10.8, 11.3, 11.5, 10.3, 11.0],
     ),
@@ -94,6 +101,7 @@ const _CARBON_PANELS = (
         title = "GPP",
         sim_short_name = "gpp",
         data_source = "ILAMB",
+        units = "g m⁻² day⁻¹",
         bench = "vs FLUXCOM",
         others = [
             1.39,
@@ -114,6 +122,7 @@ const _CARBON_PANELS = (
         title = "ER",
         sim_short_name = "er",
         data_source = "ILAMB",
+        units = "g m⁻² day⁻¹",
         bench = "vs FLUXCOM",
         others = [
             1.78,
@@ -132,65 +141,6 @@ const _CARBON_PANELS = (
     ),
 )
 
-"""
-    _annual_global_rmse(diagnostics_folder_path, short_name, data_source;
-                        spin_up_months = 12)
-
-Compute the global, annual-mean RMSE of ClimaLand `short_name` against the
-benchmark indicated by `data_source` (`"ILAMB"` or `"ERA5"`). The pipeline
-mirrors `compute_seasonal_leaderboard`: spinup removed, windowed to overlap,
-resampled, masked to the land intersection, time-averaged, then
-`ClimaAnalysis.global_rmse`.
-
-Returns `NaN` if the variable is not in the simulation directory or in the
-benchmark.
-"""
-function _annual_global_rmse(
-    diagnostics_folder_path,
-    short_name,
-    data_source;
-    spin_up_months = 12,
-)
-    sim_dir = ClimaAnalysis.SimDir(diagnostics_folder_path)
-    data_loader =
-        uppercase(data_source) == "ERA5" ? ERA5DataLoader() : ILAMBDataLoader()
-    available = ClimaAnalysis.available_vars(
-        ClimaAnalysis.SimDir(diagnostics_folder_path),
-    )
-    (short_name in available_vars(data_loader) && short_name in available) ||
-        return NaN
-
-    sim_var = get(sim_dir, short_name)
-    obs_var = get(data_loader, short_name)
-
-    # Preprocess sim var to match conventions of data loaders
-    sim_var = preprocess_sim_var(sim_var)
-
-    ClimaAnalysis.set_reference_date!(obs_var, sim_var.attributes["start_date"])
-
-    spinup_cutoff = spin_up_months * 31 * 86400.0
-    if ClimaAnalysis.times(sim_var)[end] >= spinup_cutoff
-        sim_var = ClimaAnalysis.window(sim_var, "time", left = spinup_cutoff)
-    end
-
-    sim_times = ClimaAnalysis.times(sim_var)
-    obs_times = ClimaAnalysis.times(obs_var)
-    min_time = maximum(first.((sim_times, obs_times)))
-    max_time = minimum(last.((sim_times, obs_times)))
-    sim_var =
-        ClimaAnalysis.window(sim_var, "time", left = min_time, right = max_time)
-    obs_var =
-        ClimaAnalysis.window(obs_var, "time", left = min_time, right = max_time)
-
-    obs_var = ClimaAnalysis.shift_longitude(obs_var, -180.0, 180.0)
-    obs_var = ClimaAnalysis.resampled_as(obs_var, sim_var; nan_threshold = 0.5)
-
-    mask_fn = _land_intersection_mask(sim_var, obs_var)
-    sim_avg = ClimaAnalysis.average_time(mask_fn(sim_var))
-    obs_avg = ClimaAnalysis.average_time(mask_fn(obs_var))
-    return ClimaAnalysis.global_rmse(sim_avg, obs_avg)
-end
-
 # Box-and-whisker statistics with Tukey-style 1.5*IQR fences clipped to data
 # extrema.
 function _bstats(vals)
@@ -205,21 +155,87 @@ function _bstats(vals)
     return (; q1, med, q3, lo, hi)
 end
 
-# Draw one panel: cohort box + jittered model dots + ClimaLand current/prev dots.
-function _draw_boxplot_panel!(
-    fig,
-    col,
-    panel,
-    rmse_current,
-    rmse_prev,
-    y_max,
-    ylabel,
+"""
+    boxplot_panel(short_name)
+
+Return the panel definition of `short_name` from `_ENERGY_PANELS` or
+`_CARBON_PANELS`, or throw an error if it has none.
+"""
+function boxplot_panel(short_name)
+    panels = (_ENERGY_PANELS..., _CARBON_PANELS...)
+    index = findfirst(panel -> panel.sim_short_name == short_name, panels)
+    isnothing(index) && error("No RMSEs of other models for $short_name")
+    return panels[index]
+end
+
+"""
+    boxplot_rmses(panel, model_eval, previous_model_eval)
+
+Return the annual global RMSEs of `model_eval` and `previous_model_eval` for the
+variable of `panel`. They are `NaN` if it can't be compared, or if
+`previous_model_eval` is `nothing`.
+"""
+function boxplot_rmses(panel, model_eval, previous_model_eval)
+    return map((model_eval, previous_model_eval)) do evaluation
+        isnothing(evaluation) ? NaN :
+        annual_global_rmse(evaluation, panel.data_source, panel.sim_short_name)
+    end
+end
+
+"""
+    boxplot_y_max(panels, model_eval, previous_model_eval)
+
+Return the upper limit of the vertical axis that fits every RMSE in `panels`.
+"""
+function boxplot_y_max(panels, model_eval, previous_model_eval)
+    rmses = Float64[]
+    for panel in panels
+        append!(rmses, panel.others)
+        append!(rmses, boxplot_rmses(panel, model_eval, previous_model_eval))
+    end
+    return 1.18 * maximum(filter(isfinite, rmses))
+end
+
+"""
+    LandSimVis.plot_rmse_boxplot!(
+        place,
+        model_eval::LandSimVis.LandModelEvaluation,
+        short_name::AbstractString;
+        previous_model_eval::Union{Nothing, LandSimVis.LandModelEvaluation} = nothing,
+        y_max = nothing,
+        ylabelvisible::Bool = true,
+    )
+
+Plot a box plot of the annual global RMSEs of other models for `short_name` in
+the grid position `place`, with their RMSEs as blue dots and that of the
+simulation as a red dot.
+
+If `previous_model_eval` is given, its RMSE is a gray dot, with the change in
+percent between the two. `y_max` is the upper limit of the vertical axis, which
+fits every RMSE by default.
+
+An error is thrown if there are no RMSEs of other models for `short_name`. The
+dot is left out if the simulation can't be compared.
+"""
+function LandSimVis.plot_rmse_boxplot!(
+    place::Place,
+    model_eval::LandSimVis.LandModelEvaluation,
+    short_name::AbstractString;
+    previous_model_eval::Union{Nothing, LandSimVis.LandModelEvaluation} = nothing,
+    y_max = nothing,
+    ylabelvisible::Bool = true,
 )
+    panel = boxplot_panel(short_name)
+    rmse_current, rmse_prev =
+        boxplot_rmses(panel, model_eval, previous_model_eval)
+    isnothing(y_max) &&
+        (y_max = boxplot_y_max((panel,), model_eval, previous_model_eval))
     ax = CairoMakie.Axis(
-        fig[1, col],
+        place;
         title = panel.title,
         titlesize = 18,
-        ylabel = ylabel,
+        ylabel = "RMSE [$(panel.units)]",
+        ylabelvisible,
         xlabel = "$(panel.bench)\nn=$(length(panel.others))",
         xlabelsize = 12,
         xlabelcolor = :gray,
@@ -349,101 +365,61 @@ function _draw_boxplot_panel!(
             align = (:left, :center),
         )
     end
-
-    return ax
+    return nothing
 end
 
 """
-    compute_rmse_boxplots(leaderboard_base_path,
-                          diagnostics_folder_path;
-                          prev_diagnostics_folder_path = nothing,
-                          spin_up_months = 12)
+    LandSimVis.make_rmse_boxplots(
+        model_eval::LandSimVis.LandModelEvaluation,
+        file_name::AbstractString;
+        previous_model_eval::Union{Nothing, LandSimVis.LandModelEvaluation} = nothing,
+    )
 
-Generate `boxplot_rmse.png` in `leaderboard_base_path`: a single figure with
-four energy panels (H, LE, SWup, LWup) and two carbon panels (GPP, ER) side
-by side, separated by a slightly wider column gap because the two groups use
-different units.
+Save to `file_name` a figure with four energy panels (H, LE, SWup, LWup) and two
+carbon panels (GPP, ER) side by side, separated by a slightly wider column gap
+because the two groups use different units.
 
-Each panel shows a boxplot of "other-model" RMSE values from the ILAMB
-land-hist dashboards alongside the ClimaLand RMSE computed from the simulation
-in `diagnostics_folder_path` (red dot). If `prev_diagnostics_folder_path` is
-given, the equivalent RMSE from that earlier run is plotted as a gray dot,
-with a percent-change label drawn between the two. The first `spin_up_months`
-months of both runs are excluded.
+Each panel compares the annual global RMSE of the simulation, and of an earlier
+simulation if `previous_model_eval` is given, with those of other models from
+the ILAMB land-hist dashboards (see `LandSimVis.plot_rmse_boxplot!`).
 
 Energy panels are RMSE in W m⁻² (ClimaLand vs ERA5); the cohort benchmark
 differs per panel — see the per-panel label. Carbon panels are RMSE in
 g m⁻² day⁻¹ (ClimaLand and cohort both vs ILAMB FLUXCOM).
+
+If the simulation can't be compared for any of the panels, no figure is saved
+and `nothing` is returned.
 """
-function compute_rmse_boxplots(
-    leaderboard_base_path,
-    diagnostics_folder_path;
-    prev_diagnostics_folder_path = nothing,
-    spin_up_months = 12,
+function LandSimVis.make_rmse_boxplots(
+    model_eval::LandSimVis.LandModelEvaluation,
+    file_name::AbstractString;
+    previous_model_eval::Union{Nothing, LandSimVis.LandModelEvaluation} = nothing,
 )
-    @info "Computing ClimaLand RMSE for energy/carbon boxplots"
+    panel_groups = (_ENERGY_PANELS, _CARBON_PANELS)
+    num_panels = sum(length, panel_groups)
+    can_compare(panel) =
+        has_pair(model_eval, panel.data_source, panel.sim_short_name, "ANN")
+    any(can_compare, Iterators.flatten(panel_groups)) || return nothing
 
-    energy_panels = collect(_ENERGY_PANELS)
-    carbon_panels = collect(_CARBON_PANELS)
-    all_panels = vcat(energy_panels, carbon_panels)
-    n_energy = length(energy_panels)
-
-    rmse_current = Dict{String, Float64}()
-    rmse_prev = Dict{String, Float64}()
-    for p in all_panels
-        rmse_current[p.sim_short_name] = _annual_global_rmse(
-            diagnostics_folder_path,
-            p.sim_short_name,
-            p.data_source;
-            spin_up_months,
-        )
-        rmse_prev[p.sim_short_name] =
-            isnothing(prev_diagnostics_folder_path) ? NaN :
-            _annual_global_rmse(
-                prev_diagnostics_folder_path,
-                p.sim_short_name,
-                p.data_source;
-                spin_up_months,
+    fig = CairoMakie.Figure(size = (260 * num_panels + 280, 560))
+    col = 0
+    for panels in panel_groups
+        y_max = boxplot_y_max(panels, model_eval, previous_model_eval)
+        for panel in panels
+            col += 1
+            LandSimVis.plot_rmse_boxplot!(
+                fig[1, col],
+                model_eval,
+                panel.sim_short_name;
+                previous_model_eval,
+                y_max,
+                ylabelvisible = panel == first(panels),
             )
-    end
-
-    function _group_y_max(panels)
-        vals = Float64[]
-        for p in panels
-            append!(vals, p.others)
-            push!(vals, rmse_current[p.sim_short_name])
-            push!(vals, rmse_prev[p.sim_short_name])
         end
-        finite = filter(isfinite, vals)
-        return isempty(finite) ? 1.0 : maximum(finite) * 1.18
-    end
-    y_max_energy = _group_y_max(energy_panels)
-    y_max_carbon = _group_y_max(carbon_panels)
-
-    fig = CairoMakie.Figure(size = (260 * length(all_panels) + 280, 560))
-    for (col, p) in enumerate(all_panels)
-        is_energy = col <= n_energy
-        y_max = is_energy ? y_max_energy : y_max_carbon
-        ylabel = if col == 1
-            "RMSE [W m⁻²]"
-        elseif col == n_energy + 1
-            "RMSE [g m⁻² day⁻¹]"
-        else
-            ""
-        end
-        _draw_boxplot_panel!(
-            fig,
-            col,
-            p,
-            rmse_current[p.sim_short_name],
-            rmse_prev[p.sim_short_name],
-            y_max,
-            ylabel,
-        )
     end
     # Widen the gap between the last energy panel and the first carbon panel
     # so the unit change reads as a deliberate split rather than another panel.
-    CairoMakie.colgap!(fig.layout, n_energy, 50)
+    CairoMakie.colgap!(fig.layout, length(_ENERGY_PANELS), 50)
 
     CairoMakie.Label(
         fig[0, :],
@@ -476,7 +452,7 @@ function compute_rmse_boxplots(
         "IQR box",
         "ClimaLand · current",
     ]
-    if !isnothing(prev_diagnostics_folder_path)
+    if !isnothing(previous_model_eval)
         push!(
             legend_elems,
             CairoMakie.MarkerElement(
@@ -517,6 +493,6 @@ function compute_rmse_boxplots(
         padding = (10, 10, 6, 0),
     )
 
-    CairoMakie.save(joinpath(leaderboard_base_path, "boxplot_rmse.png"), fig)
-    return nothing
+    CairoMakie.save(file_name, fig)
+    return fig
 end

@@ -235,8 +235,8 @@ const ERA5_TO_CLIMA_NAMES = [
 
 """
 `ERA5_TO_CLIMA_NAMES` plus the runoff and evaporation the partitioning
-leaderboard needs; the default `era5_to_clima_names` of
-`compute_partitioning_leaderboard` and `create_partitioning_plots`.
+leaderboard needs; the names of the `"ERA5Partitioning"` data source and the
+default `era5_to_clima_names` of `create_partitioning_plots`.
 
 These are kept out of `ERA5_TO_CLIMA_NAMES` because the standard ERA5
 leaderboard draws a row per loaded variable the simulation also has, so adding
@@ -520,39 +520,6 @@ function preprocess(::ILAMBDataLoader, var, ::Val{:nee})
 end
 
 """
-    get_compare_vars_biases_plot_extrema(; annual = false)
-
-Return a dictionary mapping short names to ranges for the bias plots.
-
-If `annual = true`, the limits are tightened since the errors in annual means
-are smaller.
-
-To add a variable to the leaderboard, add a key-value pair to the dictionary
-`compare_vars_biases_plot_extrema` whose key is the short name of the variable
-and whose value is a tuple `(lower, upper)` setting the color scale bounds for
-the bias plots.
-"""
-function get_compare_vars_biases_plot_extrema(; annual = false)
-    factor = annual ? 1 / sqrt(2) : 1.0 # treats each season as ~ independent
-    compare_vars_biases_plot_extrema = Dict(
-        "et" => (-2.0, 2.0) .* factor,
-        "gpp" => (-6.0, 6.0) .* factor,
-        "er" => (-6.0, 6.0) .* factor,
-        "nee" => (-4.0, 4.0) .* factor,
-        "hr" => (-4.0, 4.0) .* factor,
-        "lwu" => (-25.0, 25.0) .* factor,
-        "shf" => (-25.0, 25.0) .* factor,
-        "lhf" => (-25.0, 25.0) .* factor,
-        "swu" => (-25.0, 25.0) .* factor,
-        "lai" => (-3.0, 3.0) .* factor,
-        "fc3" => (-1.0, 1.0) .* factor,
-        "ftr" => (-1.0, 1.0) .* factor,
-        "cveg" => (-15.0, 15.0) .* factor,
-    )
-    return compare_vars_biases_plot_extrema
-end
-
-"""
     _monthly_total_to_daily_rate!(obs_var)
 
 In-place: convert `obs_var.data` from `g C m⁻² month⁻¹` to a daily rate by
@@ -598,54 +565,64 @@ string compare. Short_names are retagged to `inv_nee`/`sif_gpp`/`res_er`/`inv_hr
 so they don't collide with the FLUXCOM `gpp`/`er`/`nee` keys.
 """
 function get_inversion_obs_var_dict()
-    inversion_path = ClimaLand.Artifacts.inversion_nee_dataset_path()
-
-    _load(varname) = begin
-        obs_var = ClimaAnalysis.OutputVar(inversion_path, varname)
-        ClimaAnalysis.dim_units(obs_var, "lon") == "degree" &&
-            ClimaAnalysis.set_dim_units!(obs_var, "lon", "degrees_east")
-        ClimaAnalysis.dim_units(obs_var, "lat") == "degree" &&
-            ClimaAnalysis.set_dim_units!(obs_var, "lat", "degrees_north")
-        ClimaAnalysis.transform_dates!(obs_var, Dates.firstdayofmonth)
-        return ClimaAnalysis.replace(obs_var, missing => NaN)
-    end
-
-    obs_var_dict = Dict{String, Any}()
-    for (alias, varname, monthly) in (
-        ("inv_nee", "nee", true),
-        ("sif_gpp", "gpp", true),
-        ("res_er", "er", true),
-        ("inv_hr", "rh", false), # rh already a daily rate; relabeled below
+    return Dict{String, Any}(
+        alias => get_inversion_obs_var(alias) for
+        alias in keys(_INVERSION_VARS)
     )
-        obs_var = _load(varname)
-        if monthly
-            # Convert to a daily rate and set units to "g m-2 day-1".
-            _monthly_total_to_daily_rate!(obs_var)
-        else
-            # rh is already a daily rate; relabel "g C m-2 day-1" → "g m-2 day-1"
-            # so the UnitsChecker's raw string compare matches the model hr
-            # diagnostic (a mismatch NaN-fills the member's whole G column).
-            native = ClimaAnalysis.units(obs_var)
-            native == "g C m-2 day-1" || error(
-                "inversion `$varname` expected units \"g C m-2 day-1\", got \"$native\"",
-            )
-            ClimaAnalysis.set_units!(obs_var, "g m-2 day-1")
-        end
-        # Like ILAMB obs: sort lat ascending and shift lon to [-180, 180] so
-        # preprocess_single_obs_var aligns these with the model grid.
-        # `_preprocess_var` leaves "g m-2 day-1" and the short_name untouched.
-        obs_var = _preprocess_var(obs_var)
-        obs_var.attributes["short_name"] = alias
-        obs_var_dict[alias] = obs_var
-    end
-    return obs_var_dict
 end
 
-# Map the calibration aliases (artifact-derived short names) to the model
-# diagnostic short names used by the simulation output and the leaderboard.
+# Map the calibration aliases to the names of the variables in the inversion
+# artifact and whether they are monthly totals rather than daily rates.
+const _INVERSION_VARS = Dict(
+    "inv_nee" => ("nee", true),
+    "sif_gpp" => ("gpp", true),
+    "res_er" => ("er", true),
+    "inv_hr" => ("rh", false),
+)
+
+"""
+    get_inversion_obs_var(alias)
+
+Return the variable of `get_inversion_obs_var_dict` with the short name `alias`.
+"""
+function get_inversion_obs_var(alias)
+    varname, is_monthly_total = _INVERSION_VARS[alias]
+    obs_var = ClimaAnalysis.OutputVar(
+        ClimaLand.Artifacts.inversion_nee_dataset_path(),
+        varname,
+    )
+    ClimaAnalysis.dim_units(obs_var, "lon") == "degree" &&
+        ClimaAnalysis.set_dim_units!(obs_var, "lon", "degrees_east")
+    ClimaAnalysis.dim_units(obs_var, "lat") == "degree" &&
+        ClimaAnalysis.set_dim_units!(obs_var, "lat", "degrees_north")
+    ClimaAnalysis.transform_dates!(obs_var, Dates.firstdayofmonth)
+    obs_var = ClimaAnalysis.replace(obs_var, missing => NaN)
+    if is_monthly_total
+        # Convert to a daily rate and set units to "g m-2 day-1".
+        _monthly_total_to_daily_rate!(obs_var)
+    else
+        # rh is already a daily rate; relabel "g C m-2 day-1" → "g m-2 day-1"
+        # so the UnitsChecker's raw string compare matches the model hr
+        # diagnostic (a mismatch NaN-fills the member's whole G column).
+        native = ClimaAnalysis.units(obs_var)
+        native == "g C m-2 day-1" || error(
+            "inversion `$varname` expected units \"g C m-2 day-1\", got \"$native\"",
+        )
+        ClimaAnalysis.set_units!(obs_var, "g m-2 day-1")
+    end
+    # Like ILAMB obs: sort lat ascending and shift lon to [-180, 180] so
+    # preprocess_single_obs_var aligns these with the model grid.
+    # `_preprocess_var` leaves "g m-2 day-1" and the short_name untouched.
+    obs_var = _preprocess_var(obs_var)
+    obs_var.attributes["short_name"] = alias
+    return obs_var
+end
+
+# Map the model diagnostic short names used by the simulation output and the
+# leaderboard to the calibration aliases (artifact-derived short names).
 # `inv_hr` (Hashimoto Rh) is intentionally excluded.
-const _INVERSION_ALIAS_TO_MODEL_NAME =
-    Dict("inv_nee" => "nee", "sif_gpp" => "gpp", "res_er" => "er")
+const _MODEL_NAME_TO_INVERSION_ALIAS =
+    Dict("nee" => "inv_nee", "gpp" => "sif_gpp", "er" => "res_er")
 
 """
     FlagshipCarbonMetricsDataLoader
@@ -656,9 +633,6 @@ GOSIF GPP, and residual ER from the `inversion_nee` artifact. Like
 `nee`/`gpp`/`er`, but sourced from these products instead of FLUXCOM.
 """
 struct FlagshipCarbonMetricsDataLoader <: AbstractDataLoader
-    """Preprocessed inversion `OutputVar`s, keyed by model short name."""
-    obs_var_dict::Dict{String, Any}
-
     """A list of available variables to load."""
     available_vars::Set{String}
 end
@@ -666,36 +640,28 @@ end
 """
     FlagshipCarbonMetricsDataLoader()
 
-Construct a data loader for the inversion-derived carbon targets. They are
-already preprocessed (monthly total → daily rate, latitude sorted ascending,
-longitude shifted to [-180, 180], units set to `g m-2 day-1`) by
-`get_inversion_obs_var_dict`; here they are re-keyed and re-tagged from
-`inv_nee`/`sif_gpp`/`res_er` to `nee`/`gpp`/`er`.
+Construct a data loader for the inversion-derived carbon targets.
 """
-function FlagshipCarbonMetricsDataLoader()
-    inversion_dict = get_inversion_obs_var_dict()
-    obs_var_dict = Dict{String, Any}()
-    for (alias, model_name) in _INVERSION_ALIAS_TO_MODEL_NAME
-        obs_var = inversion_dict[alias]
-        obs_var.attributes["short_name"] = model_name
-        obs_var_dict[model_name] = obs_var
-    end
-    return FlagshipCarbonMetricsDataLoader(
-        obs_var_dict,
-        Set(keys(obs_var_dict)),
-    )
-end
+FlagshipCarbonMetricsDataLoader() = FlagshipCarbonMetricsDataLoader(
+    Set(keys(_MODEL_NAME_TO_INVERSION_ALIAS)),
+)
 
 """
     get(loader::FlagshipCarbonMetricsDataLoader, short_name::String)
 
 Get the preprocessed `OutputVar` with the model short name `short_name` (one of
 `nee`, `gpp`, `er`).
+
+`get_inversion_obs_var` preprocesses it (monthly total → daily rate, latitude
+sorted ascending, longitude shifted to [-180, 180], units set to
+`g m-2 day-1`); here it is re-tagged with its model short name.
 """
 function Base.get(loader::FlagshipCarbonMetricsDataLoader, short_name::String)
     short_name in loader.available_vars ||
         error("$short_name is not available to load")
-    return loader.obs_var_dict[short_name]
+    obs_var = get_inversion_obs_var(_MODEL_NAME_TO_INVERSION_ALIAS[short_name])
+    ClimaAnalysis.set_short_name!(obs_var, short_name)
+    return obs_var
 end
 
 """
@@ -709,9 +675,6 @@ the land in the CLM surface data, the observations are `NaN`, which leaves those
 cells out of the maps and metrics.
 """
 struct FlagshipVegetationMetricsDataLoader <: AbstractDataLoader
-    """Preprocessed `OutputVar`s, keyed by model short name."""
-    obs_var_dict::Dict{String, Any}
-
     """A list of available variables to load."""
     available_vars::Set{String}
 end
@@ -724,20 +687,8 @@ fraction (`get_clm_c3_fraction_obs_var`), the CLM tree share
 (`get_clm_tree_share_obs_var`) and the live woody carbon of Xu et al. (2021)
 (`get_woody_carbon_obs_var`), with cropland masked (`mask_cropland`).
 """
-function FlagshipVegetationMetricsDataLoader()
-    crop_fraction = get_clm_crop_fraction_var()
-    natural(obs_var) = mask_cropland(obs_var, crop_fraction)
-    obs_var_dict = Dict{String, Any}(
-        "lai" => natural(get_modis_lai_obs_var()),
-        "fc3" => natural(get_clm_c3_fraction_obs_var()),
-        "ftr" => natural(get_clm_tree_share_obs_var()),
-        "cveg" => natural(get_woody_carbon_obs_var()),
-    )
-    return FlagshipVegetationMetricsDataLoader(
-        obs_var_dict,
-        Set(["lai", "fc3", "ftr", "cveg"]),
-    )
-end
+FlagshipVegetationMetricsDataLoader() =
+    FlagshipVegetationMetricsDataLoader(Set(["lai", "fc3", "ftr", "cveg"]))
 
 """
     get(loader::FlagshipVegetationMetricsDataLoader, short_name::String)
@@ -751,7 +702,49 @@ function Base.get(
 )
     short_name in loader.available_vars ||
         error("$short_name is not available to load")
-    return loader.obs_var_dict[short_name]
+    obs_var = _get_vegetation_obs_var(Val(Symbol(short_name)))
+    return mask_cropland(obs_var, get_clm_crop_fraction_var())
+end
+
+_get_vegetation_obs_var(::Val{:lai}) = get_modis_lai_obs_var()
+_get_vegetation_obs_var(::Val{:fc3}) = get_clm_c3_fraction_obs_var()
+_get_vegetation_obs_var(::Val{:ftr}) = get_clm_tree_share_obs_var()
+_get_vegetation_obs_var(::Val{:cveg}) = get_woody_carbon_obs_var()
+
+"""
+    Fan2017DataLoader
+
+Loads the water table depth `wtd` of Fan et al. (2017), a static map, for the
+water table leaderboard.
+"""
+struct Fan2017DataLoader <: AbstractDataLoader
+    """A list of available variables to load."""
+    available_vars::Set{String}
+end
+
+"""
+    Fan2017DataLoader()
+
+Construct a data loader for the 1-degree aggregate of the water table depth of
+Fan et al. (2017) in the `fan2017_water_table_depth_1degree` artifact.
+"""
+Fan2017DataLoader() = Fan2017DataLoader(Set(["wtd"]))
+
+"""
+    get(loader::Fan2017DataLoader, short_name::String)
+
+Get the `OutputVar` with the short name `short_name`, which must be `wtd`, in m.
+"""
+function Base.get(loader::Fan2017DataLoader, short_name::String)
+    short_name in loader.available_vars ||
+        error("$short_name is not available to load")
+    obs_var = ClimaAnalysis.OutputVar(
+        ClimaLand.Artifacts.fan2017_water_table_depth_path(),
+        "wtd_mean",
+    )
+    obs_var.attributes["short_name"] = short_name
+    obs_var.attributes["long_name"] = "Water table depth (Fan et al. 2017)"
+    return obs_var
 end
 
 # Share of the land in crops above which a cell is left out of the vegetation

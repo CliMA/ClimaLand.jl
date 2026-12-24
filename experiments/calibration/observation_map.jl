@@ -3,6 +3,7 @@ import Dates
 import ClimaCalibrate
 import ClimaCalibrate.EnsembleBuilder
 import ClimaCalibrate.Checker
+import ClimaLand.LandSimVis as LandSimVis
 
 # For now, we will reuse `data_sources.jl` that is used for making the
 # leaderboard, since it is the easiest option.
@@ -168,7 +169,7 @@ Analyze an iteration by plotting the bias plots, constrained parameters over
 iterations, and errors over iterations and time.
 """
 function ClimaCalibrate.analyze_iteration(
-    ::LandModelInterface,
+    model_interface::LandModelInterface,
     ekp,
     g_ensemble,
     prior,
@@ -179,7 +180,7 @@ function ClimaCalibrate.analyze_iteration(
     plot_constrained_params_and_errors(plot_output_path, ekp, prior)
 
     # Leaderboard plots can only be plotted when the model saves swu, lwu, shf, lhf diagnostics
-    # Plot ERA5 bias plots for only the first ensemble member
+    # Plot the comparison for only the first ensemble member
     # This can take a while to plot, so we plot only one of the members.
     # We choose the first ensemble member because the parameters for the first
     # ensemble member are supposed to be the mean of the parameters of the
@@ -189,26 +190,13 @@ function ClimaCalibrate.analyze_iteration(
 
     diagnostics_folder_path =
         joinpath(output_path, "global_diagnostics", "output_active")
-    ext.compute_monthly_leaderboard(
-        output_path,
-        diagnostics_folder_path,
-        "ERA5",
+    model_eval = LandSimVis.LandModelEvaluation(
+        diagnostics_folder_path;
+        spinup = Dates.value(Dates.Month(model_interface.config.spinup)),
     )
-    ext.compute_seasonal_leaderboard(
-        output_path,
-        diagnostics_folder_path,
-        "ERA5",
-    )
-    ext.compute_monthly_leaderboard(
-        output_path,
-        diagnostics_folder_path,
-        "ILAMB",
-    )
-    ext.compute_seasonal_leaderboard(
-        output_path,
-        diagnostics_folder_path,
-        "ILAMB",
-    )
+    for data_source in ("ERA5", "ILAMB")
+        LandSimVis.make_data_source_plots(model_eval, output_path, data_source)
+    end
 end
 
 """

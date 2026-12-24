@@ -1,3 +1,7 @@
+import CairoMakie
+import ClimaAnalysis
+import ClimaLand.LandSimVis as LandSimVis
+
 """
 Depth bins (m) of the DIST panel of the water table leaderboard. The last one
 holds every cell deeper than 10 m, including those without a water table in the
@@ -6,17 +10,17 @@ soil column.
 const _WATER_TABLE_BINS = [(0, 1), (1, 2), (2, 3), (3, 5), (5, 10), (10, Inf)]
 
 """
-    compute_water_table_leaderboard(
-        leaderboard_base_path,
-        diagnostics_folder_path;
-        spin_up_months = 12,
-        obs_path = ClimaLand.Artifacts.fan2017_water_table_depth_path(),
+    LandSimVis.make_water_table_plots(
+        model_eval::LandSimVis.LandModelEvaluation,
+        file_name::AbstractString;
+        data_source::AbstractString = "Fan2017",
         cap_val = 12,
     )
 
-Plot the simulated water table depth (`wtd`) against the estimate of Fan et al.
-(2017), "Hydrologic regulation of plant rooting depth", PNAS 114 (40),
-10572-10577. Since the simulation is capped at a specific depth, we also cap the data to `cap_val`, in m.
+Save to `file_name` a figure of the simulated water table depth (`wtd`) against
+the estimate of Fan et al. (2017), "Hydrologic regulation of plant rooting
+depth", PNAS 114 (40), 10572-10577. Since the simulation is capped at a specific
+depth, both are capped to `cap_val`, in m.
 
 Columns are
 
@@ -25,108 +29,83 @@ Columns are
 - `LAT`, zonal means of both,
 - `DIST`, the land area by depth.
 
-`obs_path` is a NetCDF file holding `wtd_mean(lon, lat)` in m, by default the
-1-degree aggregate of the estimate in the `fan2017_water_table_depth_1degree`
-artifact. The leaderboard is skipped when the simulation has no `wtd`.
+If the simulation has no monthly averages of `wtd`, no figure is saved and
+`nothing` is returned.
 """
-function compute_water_table_leaderboard(
-    leaderboard_base_path,
-    diagnostics_folder_path;
-    spin_up_months = 12,
-    obs_path = ClimaLand.Artifacts.fan2017_water_table_depth_path(),
+function LandSimVis.make_water_table_plots(
+    model_eval::LandSimVis.LandModelEvaluation,
+    file_name::AbstractString;
+    data_source::AbstractString = "Fan2017",
     cap_val = 12,
 )
-    sim_dir = ClimaAnalysis.SimDir(diagnostics_folder_path)
-    if !("wtd" in ClimaAnalysis.available_vars(sim_dir))
-        @info "Skipping the water table leaderboard: no wtd in $diagnostics_folder_path"
+    if !("wtd" in comparable_vars(model_eval, data_source))
+        @info "Skipping the water table plots: no wtd in $(model_eval.diagnostics_path)"
         return nothing
     end
-    sim_series = _load_partition_sim_var(sim_dir, "wtd", spin_up_months)
-    year_range = _year_range(sim_series)
-    sim = ClimaAnalysis.average_time(sim_series)
-    obs = ClimaAnalysis.OutputVar(obs_path, "wtd_mean")
-    obs.attributes["short_name"] = "wtd"
-    obs.attributes["long_name"] = "Water table depth (Fan et al. 2017)"
-    obs = ClimaAnalysis.resampled_as(obs, sim; nan_threshold = 0.5)
-    mask_fn = _intersect_mask(sim, obs)
-    sim, obs = mask_fn(sim), mask_fn(obs)
-    sim, obs = cap_depth(sim, cap_val), cap_depth(obs, cap_val)
-
-    groups = ["SIM", "ANN", "LAT", "DIST"]
-    fig = CairoMakie.Figure(; size = (600 * length(groups), 500))
-    # The title and the column labels go in before any globe panel; see
-    # `compute_partitioning_leaderboard`.
-    titlelayout = CairoMakie.GridLayout(
-        fig[-1, 1:length(groups)],
-        halign = :center,
-        tellwidth = false,
+    monthly_sim, _ = get_monthly_pair(model_eval, data_source, "wtd")
+    sim, obs = map(
+        var -> cap_depth(var, cap_val),
+        get_pair(model_eval, data_source, "wtd", "ANN"),
     )
-    CairoMakie.Label(
-        titlelayout[1, 1],
-        "Water table depth\nexcluding spin up ($spin_up_months months)",
-        fontsize = 40,
-    )
-    for (col_idx, group) in enumerate(groups)
-        CairoMakie.Label(
-            fig[0, col_idx],
-            group,
-            tellwidth = false,
-            fontsize = 30,
-        )
-    end
 
-    layout = fig[1, 1] = CairoMakie.GridLayout()
+    fig = labeled_figure(
+        "Water table depth\nexcluding spin up ($(model_eval.spinup) months)",
+        String[],
+        ["SIM", "ANN", "LAT", "DIST"];
+        size = (2400, 500),
+    )
+    title = "Water table depth (m), mean over $(_year_range(monthly_sim))"
     ClimaAnalysis.Visualize.contour2D_on_globe!(
-        layout,
+        CairoMakie.GridLayout(fig[1, 1]),
         sim;
         more_kwargs = Dict(
             :plot => Dict(:levels => collect(0:1:15), :extendhigh => :auto),
-            :axis =>
-                Dict(:title => "Water table depth (m), mean over $year_range"),
+            :axis => Dict(:title => title),
         ),
     )
-
-    layout = fig[1, 2] = CairoMakie.GridLayout()
     ClimaAnalysis.Visualize.plot_bias_on_globe!(
-        layout,
+        CairoMakie.GridLayout(fig[1, 2]),
         sim,
-        obs,
+        obs;
         cmap_extrema = (-10, 10),
     )
 
     lats, sim_zonal = _zonal_means(sim)
     _, obs_zonal = _zonal_means(obs)
-    ax = CairoMakie.Axis(
-        fig[1, 3],
+    ax = latitude_axis(
+        fig[1, 3];
         xlabel = "Water table depth (m)",
-        ylabel = "Latitude (degrees)",
-        yticks = -90:30:90,
         title = "Zonal mean",
     )
-    CairoMakie.ylims!(ax, -90, 90)
-    CairoMakie.lines!(
-        ax,
-        obs_zonal,
-        lats;
-        color = :black,
-        linewidth = 4,
-        label = "OBS",
-    )
-    CairoMakie.lines!(
-        ax,
-        sim_zonal,
-        lats;
-        color = :firebrick,
-        linewidth = 4,
-        label = "SIM",
-    )
+    CairoMakie.lines!(ax, obs_zonal, lats; OBS_LINE...)
+    CairoMakie.lines!(ax, sim_zonal, lats; SIM_LINE...)
     CairoMakie.axislegend(ax, position = :rb, framevisible = false)
 
-    sim_shares = _water_table_area_shares(sim)
-    obs_shares = _water_table_area_shares(obs)
+    _plot_water_table_area_shares!(fig[1, 4], sim, obs)
+
+    CairoMakie.save(file_name, fig)
+    return fig
+end
+
+"""
+    cap_depth(var, cap_val)
+
+Return `var` with the values above `cap_val` replaced by `cap_val`.
+"""
+cap_depth(var, cap_val) =
+    ClimaAnalysis.remake(var; data = min.(var.data, cap_val))
+
+"""
+    _plot_water_table_area_shares!(position, sim, obs)
+
+Draw the DIST panel: the land area of `sim` and `obs` in each depth bin (see
+`_water_table_area_shares`).
+"""
+function _plot_water_table_area_shares!(position, sim, obs)
     nbins = length(_WATER_TABLE_BINS)
+    colors = [OBS_LINE.color, SIM_LINE.color]
     ax = CairoMakie.Axis(
-        fig[1, 4],
+        position;
         xlabel = "Water table depth (m)",
         ylabel = "Land area (%)",
         xticks = (1:nbins, _water_table_bin_labels()),
@@ -135,32 +114,18 @@ function compute_water_table_leaderboard(
     CairoMakie.barplot!(
         ax,
         vcat(1:nbins, 1:nbins),
-        vcat(obs_shares, sim_shares);
-        dodge = vcat(fill(1, nbins), fill(2, nbins)),
-        color = vcat(fill(:black, nbins), fill(:firebrick, nbins)),
+        vcat(_water_table_area_shares(obs), _water_table_area_shares(sim));
+        dodge = repeat(1:2; inner = nbins),
+        color = repeat(colors; inner = nbins),
     )
     CairoMakie.axislegend(
         ax,
-        [
-            CairoMakie.PolyElement(color = :black),
-            CairoMakie.PolyElement(color = :firebrick),
-        ],
+        [CairoMakie.PolyElement(; color) for color in colors],
         ["OBS", "SIM"],
         position = :lt,
         framevisible = false,
     )
-
-    CairoMakie.save(
-        joinpath(leaderboard_base_path, "WaterTable_leaderboard.png"),
-        fig,
-    )
     return nothing
-end
-
-function cap_depth(var, cap_val)
-    data = var.data
-    data[data .> cap_val] .= cap_val
-    return var
 end
 
 """

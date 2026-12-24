@@ -16,10 +16,17 @@ using Printf
 
 include("land_sim_vis/leaderboard/data_sources.jl")
 include("land_sim_vis/plotting_utils.jl")
-include("land_sim_vis/leaderboard/leaderboard.jl")
+include("land_sim_vis/leaderboard/model_evaluation.jl")
+include("land_sim_vis/leaderboard/statistics.jl")
+include("land_sim_vis/leaderboard/plot_helpers.jl")
+include("land_sim_vis/leaderboard/bias_plots.jl")
+include("land_sim_vis/leaderboard/annual_plots.jl")
+include("land_sim_vis/leaderboard/error_plots.jl")
+include("land_sim_vis/leaderboard/rmse_boxplots.jl")
 include("land_sim_vis/leaderboard/partitioning.jl")
 include("land_sim_vis/leaderboard/water_table.jl")
-include("land_sim_vis/leaderboard/rmse_boxplots.jl")
+include("land_sim_vis/leaderboard/leaderboard_plots.jl")
+
 """
     make_leaderboard_plots(sim::ClimaLand.Simulations.LandSimulation; savedir = ".",  leaderboard_data_sources = ["ERA5", "ILAMB"], spin_up_months = 12)
 
@@ -80,39 +87,14 @@ function LandSimVis.make_leaderboard_plots(
     leaderboard_data_sources = ["ERA5", "ILAMB"],
     spin_up_months = 12,
 )
-    # assert that data spans multiple years and is monthly output?
-    # check that the short_names include the appropriate variables for the data source?
-    diagdir = first(diagnostics).output_writer.output_dir
-    diagnostics_folder_path = diagdir
-    leaderboard_base_path = savedir
-    for data_source in leaderboard_data_sources
-        compute_monthly_leaderboard(
-            leaderboard_base_path,
-            diagnostics_folder_path,
-            data_source;
-            spin_up_months,
-        )
-        compute_seasonal_leaderboard(
-            leaderboard_base_path,
-            diagnostics_folder_path,
-            data_source;
-            spin_up_months,
-        )
-    end
-    compute_rmse_boxplots(
-        leaderboard_base_path,
-        diagnostics_folder_path;
-        spin_up_months,
+    model_eval = LandSimVis.LandModelEvaluation(
+        first(diagnostics).output_writer.output_dir;
+        spinup = spin_up_months,
     )
-    compute_partitioning_leaderboard(
-        leaderboard_base_path,
-        diagnostics_folder_path;
-        spin_up_months,
-    )
-    compute_water_table_leaderboard(
-        leaderboard_base_path,
-        diagnostics_folder_path;
-        spin_up_months,
+    LandSimVis.make_leaderboard_plots(
+        model_eval,
+        savedir;
+        data_sources = leaderboard_data_sources,
     )
 end
 
@@ -158,24 +140,12 @@ function LandSimVis.make_leaderboard_plots(
     leaderboard_data_sources = ["ERA5"],
     spin_up_months = 12,
 )
-    # assert that data spans multiple years and is monthly output?
-    # check that the short_names include the appropriate variables for the data source?
-    diagdir = first(diagnostics).output_writer.output_dir
-    diagnostics_folder_path = diagdir
-    leaderboard_base_path = savedir
+    model_eval = LandSimVis.LandModelEvaluation(
+        first(diagnostics).output_writer.output_dir;
+        spinup = spin_up_months,
+    )
     for data_source in leaderboard_data_sources
-        compute_monthly_leaderboard(
-            leaderboard_base_path,
-            diagnostics_folder_path,
-            data_source;
-            spin_up_months,
-        )
-        compute_seasonal_leaderboard(
-            leaderboard_base_path,
-            diagnostics_folder_path,
-            data_source;
-            spin_up_months,
-        )
+        LandSimVis.make_data_source_plots(model_eval, savedir, data_source)
     end
 end
 
