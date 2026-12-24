@@ -371,35 +371,33 @@ for FT in (Float32, Float64)
             ) .> 0.0,
         ) == 3
 
-        θ_l = FT.([0.11, 0.15, ν])
+        # Include the clipped dry limit and a range of ice-free equilibria.
+        θ_l = [θ_r; range(FT(0.11), ν; length = 1024)]
         θ_i = FT(0.0)
         T = FT(274)
         θtot = @.(_ρ_i / _ρ_l * θ_i + θ_l)
         ψ0 = @. matric_potential(hcm, Soil.effective_saturation(ν, θtot, θ_r))
-        Tf_depressed = _T_freeze * exp.(_grav * ψ0 / _LH_f0)
-        ψT = @. _LH_f0 / _grav *
-           log(T / Tf_depressed) *
-           ClimaLand.heaviside(Tf_depressed - T)
-        θ_star = @. inverse_matric_potential(hcm, ψ0 + ψT) * (ν - θ_r) + θ_r
+        θ_star = @. inverse_matric_potential(hcm, ψ0) * (ν - θ_r) + θ_r
         ρc_s = volumetric_heat_capacity.(θ_l, θ_i, parameters.ρc_ds, param_set)
         τ = thermal_time.(ρc_s, Δz, parameters.κ_dry)
-        @test (
-            phase_change_source.(
-                θ_l,
-                θ_i,
-                T,
-                τ,
-                ν,
-                θ_r,
-                hcm,
-                _ρ_i,
-                _ρ_l,
-                _LH_f0,
-                _T_freeze,
-                _grav,
-            ) ≈ zeros(FT, 3)
+        source = phase_change_source.(
+            θ_l,
+            θ_i,
+            T,
+            τ,
+            ν,
+            θ_r,
+            hcm,
+            _ρ_i,
+            _ρ_l,
+            _LH_f0,
+            _T_freeze,
+            _grav,
         )
-        @test (θ_star ≈ θ_l)
+        @test source[1] < 0
+        @test source[1] ≈ (θ_r - θ_star[1]) / τ[1]
+        @test all(iszero, source[2:end])
+        @test θ_star[2:end] ≈ θ_l[2:end]
 
 
         θ_l = FT(0.11)
