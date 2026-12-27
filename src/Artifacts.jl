@@ -893,6 +893,18 @@ function earth_orography_file_path(; context = nothing)
 end
 
 """
+    land_topography_statistics_file_path(; context = nothing)
+
+Return the path to the NetCDF file with the land area fraction `land_fraction`
+[-], mean land elevation `mean_elevation` [m], and variance of land elevation
+`elevation_variance` [m²] of 5-arcminute tiles.
+"""
+function land_topography_statistics_file_path(; context = nothing)
+    dir = @clima_artifact("land_topography_statistics", context)
+    return joinpath(dir, "land_topography_statistics.nc")
+end
+
+"""
     bedrock_depth_file_path(; context=nothing)
 
 Construct the file path for the 60arcsecond bedrock depth data NetCDF file.

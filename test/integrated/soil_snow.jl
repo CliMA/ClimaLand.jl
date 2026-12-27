@@ -1,5 +1,6 @@
 using Test
 import ClimaComms
+import ClimaCore
 ClimaComms.@import_required_backends
 using ClimaLand
 using ClimaLand.Snow
@@ -258,6 +259,50 @@ using Dates
             earth_param_set,
         )
         @test T_bot_cap == _T_freeze
+    end
+
+    @testset "SoilSnowModel topographic WuWu SCF on SphericalShell" begin
+        # Omit scf so SnowModel loads σ_topo automatically on SphericalShell
+        snow_topo = Snow.SnowModel(
+            FT,
+            ClimaLand.Domains.obtain_surface_domain(domain),
+            forcing,
+            toml_dict,
+            Δt;
+            prognostic_land_components = (:snow, :soil),
+            α_snow = Snow.ConstantAlbedoModel(toml_dict["snow_albedo"]),
+        )
+        @test snow_topo.parameters.scf.z_eff isa ClimaCore.Fields.Field
+        z0 = snow_topo.parameters.scf.z0
+        @test all(
+            x -> isfinite(x) && x >= z0,
+            Array(parent(snow_topo.parameters.scf.z_eff)),
+        )
+        @test maximum(snow_topo.parameters.scf.z_eff) > z0
+        lm_topo = ClimaLand.SoilSnowModel{FT}(
+            forcing,
+            toml_dict,
+            domain,
+            Δt;
+            snow = snow_topo,
+        )
+        Yt, pt, _ = ClimaLand.initialize(lm_topo)
+        z_val = FT(0.1)
+        pt.snow.z_snow .= z_val
+        Snow.update_snow_cover_fraction!(
+            pt,
+            snow_topo.parameters.scf,
+            Yt,
+            FT(0),
+            earth_param_set,
+            (:snow, :soil),
+        )
+        @test all(
+            x -> isfinite(x) && FT(0) <= x <= FT(1),
+            Array(parent(pt.snow.snow_cover_fraction)),
+        )
+        @test minimum(pt.snow.snow_cover_fraction) <
+              maximum(pt.snow.snow_cover_fraction)
     end
 
 end

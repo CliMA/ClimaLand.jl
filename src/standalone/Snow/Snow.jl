@@ -1,5 +1,7 @@
 module Snow
 import ClimaParams as CP
+import ClimaComms
+import NCDatasets
 using DocStringExtensions
 import ...Parameters as LP
 using ClimaCore
@@ -198,82 +200,245 @@ are used to update the value of p.snow.snow_cover_fraction.
 abstract type AbstractSnowCoverFractionModel{FT <: AbstractFloat} end
 
 """
-    WuWuSnowCoverFractionModel{FT <: AbstractFloat} <: AbstractSnowCoverFractionModel{FT}
+    _validate_wuwu_field(x, surface_space, min_val)
 
-Establishes the snow cover parameterization of Wu, Tongwen, and
-Guoxiong Wu. "An empirical formula to compute
-snow cover fraction in GCMs." Advances in Atmospheric Sciences
-21 (2004): 529-535,
-    scf = min(β\\_scf * z̃ / (z̃ + 1), 1),
-
-where z̃ = snow depth per ground area / 0.106 m, and β\\_scf is computed using a
-resolution dependent formula: β\\_scf = max(β0 - γ(horz\\_degree\\_res - 1.5),
-β\\_min), where horz\\_degree\\_res is the horizontal resolution of the
-simulation, in degrees, and β0, β\\_min and γ are unitless. It is correct to
-think of β0, β\\_min, γ, and z0 as the free parameters, while
-horz\\_degree\\_res is provided and β\\_scf is determined.
-
-β0, β\\_min, γ, and β\\_scf must be > 0.
-
-From Wu and Wu et al, β0 ∼ 1.77 and γ ∼ 0.08, over a range of 1.5-4.5∘
+Check that the relief or effective snow depth scale `x` [m] is finite and
+at least `min_val` [m]. For a field, check its element type against `min_val`
+and its space against `surface_space` if supplied. Only active cells count.
+All ranks participate so that an invalid value on any rank raises an
+`AssertionError` on every rank. Scalars are checked locally.
 """
-struct WuWuSnowCoverFractionModel{FT} <: AbstractSnowCoverFractionModel{FT}
-    "The value used to normalize snow depth when computing snow cover fraction (m)"
+function _validate_wuwu_field(x::ClimaCore.Fields.Field, surface_space, min_val)
+    FT = typeof(min_val)
+    @assert eltype(x) == FT
+    space = axes(x)
+    isnothing(surface_space) || @assert space == surface_space
+    # A finite flag keeps MPI max from dropping NaNs. The raw storage
+    # reduction includes masked slots, which zero(x) initializes to zero.
+    flag = zero(x)
+    flag .= ifelse.(isfinite.(x) .& (x .>= min_val), zero(FT), one(FT))
+    arr = parent(flag)
+    local_bad = isempty(arr) ? zero(FT) : maximum(arr)
+    has_invalid =
+        ClimaComms.allreduce(ClimaComms.context(space), local_bad, max)
+    @assert has_invalid == zero(FT)
+    return nothing
+end
+
+function _validate_wuwu_field(x, surface_space, min_val)
+    @assert isfinite(x) && x >= min_val
+    return nothing
+end
+
+"""
+    WuWuSnowCoverFractionModel{
+        FT <: AbstractFloat,
+        F <: Union{FT, ClimaCore.Fields.Field},
+    } <: AbstractSnowCoverFractionModel{FT}
+
+Snow cover fraction parameterization of [WuWu2004](@citet), with a snow depth
+scale that increases with subgrid topographic relief:
+
+```math
+\\mathrm{scf} = \\min\\!\\left(\\beta_{\\mathrm{scf}}
+    \\frac{z / z_{\\mathrm{eff}}}{z / z_{\\mathrm{eff}} + 1},\\, 1\\right),
+\\qquad
+z_{\\mathrm{eff}} =
+    z_0 \\left[1 + (\\sigma_{\\mathrm{topo}} / \\sigma_0)^2\\right],
+```
+
+where ``z`` is the snow depth per ground area and ``\\sigma_{\\mathrm{topo}}`` is
+the standard deviation of land elevation within a grid cell. Setting
+``\\sigma_{\\mathrm{topo}} = 0`` recovers the formula for flat terrain. The
+coefficient ``\\beta_{\\mathrm{scf}} = \\max(\\beta_0 - \\gamma (\\Delta - 1.5),
+\\beta_{\\min})`` depends on the horizontal resolution ``\\Delta`` in degrees.
+[WuWu2004](@citet) found ``\\beta_0 \\approx 1.77`` and
+``\\gamma \\approx 0.08`` for resolutions of 1.5° to 4.5°.
+
+`F` is `FT` for spatially uniform relief, and a `ClimaCore.Fields.Field` for
+spatially varying relief.
+
+# Fields
+- `z0`: Snow depth scale for flat terrain, `> 0` [m].
+- `σ0`: Topographic standard deviation at which `z0` doubles, `> 0` [m].
+- `β_scf`: Resolution-dependent scaling coefficient [-].
+- `γ`: Decrease of `β_scf` per degree of grid spacing [1/degree]. Set `γ = 0`
+  to keep `β_scf = max(β0, β_min)` fixed across grids.
+- `β0`: Value of `β_scf` at 1.5° horizontal resolution, `> 0` [-].
+- `β_min`: Minimum of `β_scf` at coarse horizontal resolution, `> 0` [-].
+- `horz_degree_res`: Horizontal resolution of the model [degree].
+- `z_eff`: Effective snow depth scale, `≥ z0` on active cells [m].
+
+# Constructor
+    WuWuSnowCoverFractionModel(toml_dict, domain; σ_topo = nothing, kwargs...)
+    WuWuSnowCoverFractionModel(toml_dict, horz_degree_res; σ_topo = 0, kwargs...)
+    WuWuSnowCoverFractionModel(γ, β0, β_min, horz_degree_res; z0, σ0, σ_topo)
+    WuWuSnowCoverFractionModel(z0, β_scf, γ, β0, β_min, horz_degree_res; σ0)
+
+Given a `domain`, `σ_topo` [m] defaults to [`subgrid_topographic_std`](@ref) on
+global and regional latitude-longitude domains, and to 0 on `Point`, `Column`,
+and Cartesian domains. Cartesian domains without `longlat` use a horizontal
+resolution of 1°. The other constructors default to flat terrain. The free
+parameters can be passed as keyword arguments to override `toml_dict`.
+
+# Examples
+```julia
+scf = WuWuSnowCoverFractionModel(toml_dict, domain)
+scf_flat = WuWuSnowCoverFractionModel(toml_dict, domain; σ_topo = 0)
+```
+"""
+struct WuWuSnowCoverFractionModel{
+    FT <: AbstractFloat,
+    F <: Union{FT, ClimaCore.Fields.Field},
+} <: AbstractSnowCoverFractionModel{FT}
     z0::FT
-    "The value of β_scf (unitless; computed from other parameters)"
+    σ0::FT
     β_scf::FT
-    "Free parameter controlling the snow cover scaling change with resolution (1/degrees)"
     γ::FT
-    "The value of β_scf at 1.5∘ horizontal resolution (unitless)"
     β0::FT
-    "The minimum of β_scf as horizontal resolution gets coarser (unitless)"
     β_min::FT
-    "The horizontal resolution of the model, in degrees"
     horz_degree_res::FT
+    z_eff::F
     function WuWuSnowCoverFractionModel(
         z0::FT,
+        σ0::FT,
         β_scf::FT,
         γ::FT,
         β0::FT,
         β_min::FT,
         horz_degree_res::FT,
-    ) where {FT}
+        z_eff::F;
+        surface_space = nothing,
+    ) where {FT, F <: Union{FT, ClimaCore.Fields.Field}}
+        @assert isfinite(z0) && z0 > eps(FT)
+        @assert isfinite(σ0) && σ0 > eps(FT)
+        @assert isfinite(β0) && β0 > eps(FT)
+        @assert isfinite(β_min) && β_min > eps(FT)
+        @assert isfinite(γ) && γ >= zero(FT)
+        @assert isfinite(horz_degree_res) && horz_degree_res > eps(FT)
         expected_β_scf = max(β0 - γ * (horz_degree_res - FT(1.5)), β_min)
-        @assert z0 > eps(FT)
-        @assert expected_β_scf ≈ β_scf
-        @assert β0 > eps(FT)
-        @assert β_min > eps(FT)
-        @assert γ > eps(FT)
-        @assert horz_degree_res > eps(FT)
-        new{FT}(z0, β_scf, γ, β0, β_min, horz_degree_res)
+        @assert isfinite(β_scf) && expected_β_scf ≈ β_scf
+        _validate_wuwu_field(z_eff, surface_space, z0)
+        return new{FT, F}(z0, σ0, β_scf, γ, β0, β_min, horz_degree_res, z_eff)
     end
 end
+
+function WuWuSnowCoverFractionModel(
+    z0::FT,
+    β_scf::FT,
+    γ::FT,
+    β0::FT,
+    β_min::FT,
+    horz_degree_res::FT;
+    σ0::FT = FT(300.0),
+) where {FT}
+    return WuWuSnowCoverFractionModel(
+        z0,
+        σ0,
+        β_scf,
+        γ,
+        β0,
+        β_min,
+        horz_degree_res,
+        z0,
+    )
+end
+
+"""
+    effective_snow_depth_scale(z0, σ0, σ_topo)
+
+Compute the snow depth scale [m] of [`WuWuSnowCoverFractionModel`](@ref) from
+that for flat terrain, `z0` [m], the topographic standard deviation `σ_topo`
+[m], and its scale `σ0` [m].
+"""
+@inline effective_snow_depth_scale(z0, σ0, σ_topo) =
+    z0 * (one(σ_topo) + (σ_topo / σ0)^2)
 
 function WuWuSnowCoverFractionModel(
     γ::FT,
     β0::FT,
     β_min::FT,
     horz_degree_res::FT;
-    z0 = FT(0.106),
+    z0::FT = FT(0.106),
+    σ0::FT = FT(300.0),
+    σ_topo::Union{FT, ClimaCore.Fields.Field} = zero(FT),
+    surface_space = nothing,
 ) where {FT}
-    @assert β_min > eps(FT)
-    @assert β0 > eps(FT)
-    @assert γ > eps(FT)
-    @assert z0 > eps(FT)
-    @assert horz_degree_res > eps(FT)
+    _validate_wuwu_field(σ_topo, surface_space, zero(FT))
     β_scf = max(β0 - γ * (horz_degree_res - FT(1.5)), β_min)
-    return WuWuSnowCoverFractionModel(z0, β_scf, γ, β0, β_min, horz_degree_res)
+    z_eff = if σ_topo isa ClimaCore.Fields.Field
+        ze = zero(σ_topo)
+        @. ze = effective_snow_depth_scale(z0, σ0, σ_topo)
+        ze
+    else
+        effective_snow_depth_scale(z0, σ0, σ_topo)
+    end
+    return WuWuSnowCoverFractionModel(
+        z0,
+        σ0,
+        β_scf,
+        γ,
+        β0,
+        β_min,
+        horz_degree_res,
+        z_eff;
+        surface_space,
+    )
 end
 
 function WuWuSnowCoverFractionModel(
     toml_dict::CP.ParamDict,
     horz_degree_res;
+    σ_topo = zero(CP.float_type(toml_dict)),
+    surface_space = nothing,
     γ = toml_dict["gamma"],
     β0 = toml_dict["beta_0"],
     β_min = toml_dict["beta_min"],
     z0 = toml_dict["z0"],
+    σ0 = toml_dict["snow_cover_fraction_topo_scale"],
 )
-    return WuWuSnowCoverFractionModel(γ, β0, β_min, horz_degree_res; z0)
+    FT = CP.float_type(toml_dict)
+    σ_topo_typed = σ_topo isa ClimaCore.Fields.Field ? σ_topo : FT(σ_topo)
+    return WuWuSnowCoverFractionModel(
+        FT(γ),
+        FT(β0),
+        FT(β_min),
+        FT(horz_degree_res);
+        z0 = FT(z0),
+        σ0 = FT(σ0),
+        σ_topo = σ_topo_typed,
+        surface_space,
+    )
+end
+
+function WuWuSnowCoverFractionModel(
+    toml_dict::CP.ParamDict,
+    domain::ClimaLand.Domains.AbstractDomain;
+    σ_topo = nothing,
+    kwargs...,
+)
+    FT = CP.float_type(toml_dict)
+    surface_space = domain.space.surface
+    is_geo_or_pt =
+        !(
+            domain isa
+            Union{ClimaLand.Domains.Plane, ClimaLand.Domains.HybridBox}
+        ) || !isnothing(domain.longlat)
+    horz_degree_res = if is_geo_or_pt
+        sum(ClimaLand.Domains.average_horizontal_resolution_degrees(domain)) / 2
+    else
+        one(FT)
+    end
+    σ_topo_val =
+        isnothing(σ_topo) ? _default_subgrid_topo_std(surface_space, FT) :
+        σ_topo
+    return WuWuSnowCoverFractionModel(
+        toml_dict,
+        horz_degree_res;
+        σ_topo = σ_topo_val,
+        surface_space,
+        kwargs...,
+    )
 end
 
 """
@@ -602,7 +767,7 @@ end
         α_snow = ConstantAlbedoModel(toml_dict["snow_albedo"]),
         κ_snow = SturmSnowConductivityModel(toml_dict),
         density = MinimumDensityModel(toml_dict["snow_density"]),
-        scf = WuWuSnowCoverFractionModel(toml_dict, sum(ClimaLand.Domains.average_horizontal_resolution_degrees(domain)) / 2),
+        scf = WuWuSnowCoverFractionModel(toml_dict, domain),
         surf_temp = EquilibriumGradientTemperatureModel{FT}(),
         θ_r = toml_dict["holding_capacity_of_water_in_snow"],
         Ksat = toml_dict["wet_snow_hydraulic_conductivity"],
@@ -630,11 +795,7 @@ function SnowModel(
     α_snow = ZenithAngleAlbedoModel(toml_dict),
     density = MinimumDensityModel(toml_dict["snow_density"]),
     κ_snow = SturmSnowConductivityModel(toml_dict),
-    scf = WuWuSnowCoverFractionModel(
-        toml_dict,
-        sum(ClimaLand.Domains.average_horizontal_resolution_degrees(domain)) /
-        2,
-    ),
+    scf = WuWuSnowCoverFractionModel(toml_dict, domain),
     surf_temp = EquilibriumGradientTemperatureModel{CP.float_type(toml_dict)}(),
     θ_r = toml_dict["holding_capacity_of_water_in_snow"],
     Ksat = toml_dict["wet_snow_hydraulic_conductivity"],
@@ -1092,6 +1253,7 @@ function ClimaLand.get_drivers(model::SnowModel)
 end
 
 include("./snow_parameterizations.jl")
+include("./spatially_varying_parameters.jl")
 include("./boundary_fluxes.jl")
 
 """

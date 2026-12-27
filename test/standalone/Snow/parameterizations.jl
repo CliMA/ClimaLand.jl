@@ -1,4 +1,9 @@
 using Test
+import ForwardDiff
+import NCDatasets
+import ClimaComms
+ClimaComms.@import_required_backends
+import ClimaCore
 import ClimaParams as CP
 using ClimaLand.Snow
 import ClimaLand
@@ -67,7 +72,7 @@ for FT in (Float32, Float64)
         @test parameters.α_snow == α_snow
         @test typeof(parameters.α_snow) == Snow.ConstantAlbedoModel{FT}
         @test parameters.scf == scf
-        @test typeof(parameters.scf) == Snow.WuWuSnowCoverFractionModel{FT}
+        @test typeof(parameters.scf) == Snow.WuWuSnowCoverFractionModel{FT, FT}
         @test parameters.ϵ_snow == ϵ_snow
         @test typeof(parameters.ϵ_snow) == FT
         @test parameters.Ksat == Ksat
@@ -432,4 +437,366 @@ for FT in (Float32, Float64)
             ΔT = FT(0),
         )
     end
+
+    @testset "WuWu topographic relief scaling, FT = $FT" begin
+        f = Snow.wuwu_snow_cover_fraction
+        # Asymptotic & boundary limits
+        @test @inferred(f(FT(0), FT(0.106), FT(1.81))) === FT(0)
+        @test @inferred(f(FT(-1e-6), FT(0.106), FT(1.81))) === FT(0)
+        @test @inferred(f(FT(1e6), FT(0.106), FT(1.81))) === FT(1)
+        @test f(FT(1e6), FT(0.106), FT(0.8)) ≈ FT(0.8) rtol = 1e-6
+        @test isnan(f(FT(NaN), FT(0.106), FT(1.81)))
+        @test isnan(f(FT(0.1), FT(NaN), FT(1.81)))
+        @test isnan(f(FT(0.1), FT(0.106), FT(NaN)))
+        # Exact Wu & Wu (2004) formula when z_eff = z0
+        for z in (FT(0), FT(0.02), FT(0.1), FT(0.5), FT(2.0))
+            r = z / FT(0.106)
+            @test f(z, FT(0.106), FT(1.81)) ===
+                  min((FT(1.81) * r) / (r + FT(1)), FT(1))
+        end
+        # ForwardDiff.Dual on all 3 args
+        D = ForwardDiff.Dual{Nothing, FT, 1}
+        d1(x) = ForwardDiff.Dual{Nothing}(x, one(x))
+        z_a, ze_a, b_a = FT(0.05), FT(0.106), FT(1.81)
+        r_a = z_a / ze_a
+        dz = @inferred f(d1(z_a), ze_a, b_a)
+        @test dz isa D
+        @test ForwardDiff.partials(dz, 1) ≈ b_a * ze_a / (z_a + ze_a)^2
+        dze = @inferred f(z_a, d1(ze_a), b_a)
+        @test dze isa D
+        @test ForwardDiff.partials(dze, 1) ≈ -b_a * z_a / (z_a + ze_a)^2
+        db = @inferred f(z_a, ze_a, d1(b_a))
+        @test db isa D
+        @test ForwardDiff.partials(db, 1) ≈ r_a / (r_a + one(FT))
+
+        # Scalar constructors, coercion, TOML tie & σ_topo = 0 recovery
+        m0 = WuWuSnowCoverFractionModel(toml_dict, FT(1.0))
+        @test m0 isa WuWuSnowCoverFractionModel{FT, FT}
+        @test m0.σ0 == FT(toml_dict["snow_cover_fraction_topo_scale"])
+        @test m0.z_eff == m0.z0
+        m_int = WuWuSnowCoverFractionModel(toml_dict, 1; σ_topo = 0)
+        @test m_int isa WuWuSnowCoverFractionModel{FT, FT} &&
+              m_int.z_eff == m_int.z0
+        m_f64 = WuWuSnowCoverFractionModel(toml_dict, 1.0; σ_topo = 300.0)
+        @test m_f64 isa WuWuSnowCoverFractionModel{FT, FT} &&
+              m_f64.z_eff ≈ FT(2) * m_f64.z0
+        m_ovr = WuWuSnowCoverFractionModel(
+            toml_dict,
+            FT(1.0);
+            σ0 = FT(150.0),
+            σ_topo = FT(150.0),
+        )
+        @test m_ovr.z_eff ≈ FT(2) * m_ovr.z0
+        m_compat = WuWuSnowCoverFractionModel(
+            m0.z0,
+            m0.β_scf,
+            m0.γ,
+            m0.β0,
+            m0.β_min,
+            m0.horz_degree_res,
+        )
+        @test m_compat.z_eff == m0.z0 && m_compat.σ0 == m0.σ0
+        m_low = WuWuSnowCoverFractionModel(FT(0.08), FT(1.77), FT(1.0), FT(1.0))
+        @test m_low.σ0 == m0.σ0 && m_low.z0 == m0.z0
+        # At fixed β, grid spacing affects cover only through the relief.
+        for res in (1, 3)
+            fixed = WuWuSnowCoverFractionModel(
+                toml_dict,
+                res;
+                γ = 0,
+                β0 = m0.β_scf,
+                σ_topo = 300,
+            )
+            @test fixed.β_scf === m0.β_scf
+            @test fixed.z_eff ≈ FT(2) * m0.z0
+            @test f(FT(0.05), fixed.z_eff, fixed.β_scf) <
+                  f(FT(0.05), m0.z_eff, m0.β_scf)
+        end
+        coarse = WuWuSnowCoverFractionModel(toml_dict, 3)
+        @test coarse.z_eff == m0.z_eff
+        @test coarse.β_scf < m0.β_scf
+        # Reject invalid inputs (including raw z_eff < z0)
+        for bad in (
+            (; σ0 = FT(0)),
+            (; σ_topo = FT(-1)),
+            (; σ_topo = FT(NaN)),
+            (; σ_topo = FT(Inf)),
+        )
+            @test_throws AssertionError WuWuSnowCoverFractionModel(
+                FT(0.08),
+                FT(1.77),
+                FT(1.0),
+                FT(1.0);
+                bad...,
+            )
+        end
+        @test_throws AssertionError WuWuSnowCoverFractionModel(
+            m0.z0,
+            m0.σ0,
+            m0.β_scf,
+            m0.γ,
+            m0.β0,
+            m0.β_min,
+            m0.horz_degree_res,
+            m0.z0 / FT(2),
+        )
+        update_scf!(p, m, components) = update_snow_cover_fraction!(
+            p,
+            m,
+            nothing,
+            FT(0),
+            LP.LandParameters(toml_dict),
+            components,
+        )
+        # :lake multiplicative scaling (saturated & unsaturated)
+        lf = FT[0.0, 0.25, 0.75, 1.0]
+        p_lake = (;
+            snow = (;
+                z_snow = fill(FT(2.0), 4),
+                snow_cover_fraction = zeros(FT, 4),
+            ),
+            lake_fraction = lf,
+        )
+        update_scf!(p_lake, m0, (:canopy, :lake, :snow, :soil))
+        @test p_lake.snow.snow_cover_fraction ≈ FT[1.0, 0.75, 0.25, 0.0]
+        z_unsat = FT(0.05)
+        scf_raw = f(z_unsat, m0.z_eff, m0.β_scf)
+        @test scf_raw < FT(0.75)
+        p_lake.snow.z_snow .= z_unsat
+        update_scf!(p_lake, m0, (:canopy, :lake, :snow, :soil))
+        @test p_lake.snow.snow_cover_fraction ≈ scf_raw .* (one(FT) .- lf)
+
+        # Domain dispatch: Point & Cartesian Plane stay at σ_topo = 0 (scalar)
+        pt = ClimaLand.Domains.Point(; z_sfc = FT(0))
+        m_pt = WuWuSnowCoverFractionModel(toml_dict, pt)
+        @test m_pt isa WuWuSnowCoverFractionModel{FT, FT}
+        @test m_pt.z_eff == m_pt.z0
+
+        pl = ClimaLand.Domains.Plane(;
+            xlim = (FT(0), FT(100)),
+            ylim = (FT(0), FT(100)),
+            nelements = (2, 2),
+            periodic = (true, true),
+        )
+        m_pl = WuWuSnowCoverFractionModel(toml_dict, pl)
+        @test m_pl isa WuWuSnowCoverFractionModel{FT, FT}
+        @test m_pl.z_eff == m_pl.z0 && m_pl.horz_degree_res == one(FT)
+        # Nonuniform σ_topo Field & axis-mismatch guard
+        coords = ClimaCore.Fields.coordinate_field(pl.space.surface)
+        σ_nu = @. FT(100) + FT(3) * coords.x
+        m_nu = WuWuSnowCoverFractionModel(
+            toml_dict,
+            FT(1.0);
+            σ_topo = σ_nu,
+            surface_space = pl.space.surface,
+        )
+        z_nu = @. FT(0.08) + FT(0.001) * coords.y
+        s_nu = ClimaCore.Fields.zeros(pl.space.surface)
+        p_nu = (; snow = (; z_snow = z_nu, snow_cover_fraction = s_nu))
+        update_scf!(p_nu, m_nu, (:snow,))
+        exp_nu = f.(
+            Array(parent(z_nu)),
+            m_nu.z0 .* (one(FT) .+ (Array(parent(σ_nu)) ./ m_nu.σ0) .^ 2),
+            m_nu.β_scf,
+        )
+        @test Array(parent(s_nu)) ≈ exp_nu
+        pl2 = ClimaLand.Domains.Plane(;
+            xlim = (FT(0), FT(50)),
+            ylim = (FT(0), FT(50)),
+            nelements = (2, 2),
+            periodic = (true, true),
+        )
+        @test_throws AssertionError WuWuSnowCoverFractionModel(
+            toml_dict,
+            FT(1.0);
+            σ_topo = σ_nu,
+            surface_space = pl2.space.surface,
+        )
+        if ClimaComms.device() isa ClimaComms.CPUSingleThreaded &&
+           Base.JLOptions().check_bounds != 1 &&
+           Base.JLOptions().opt_level >= 1
+            ctx =
+                ClimaComms.SingletonCommsContext(ClimaComms.CPUSingleThreaded())
+            pl_s = ClimaLand.Domains.Plane(;
+                xlim = (FT(0), FT(100)),
+                ylim = (FT(0), FT(100)),
+                nelements = (2, 2),
+                periodic = (true, true),
+                context = ctx,
+            )
+            z_f = ClimaCore.Fields.zeros(pl_s.space.surface)
+            s_f = ClimaCore.Fields.zeros(pl_s.space.surface)
+            ze = m_pl.z_eff
+            bs = m_pl.β_scf
+            @noinline function _alloc_wuwu_bcast(s, z, z_e, b)
+                @. s = ClimaLand.Snow.wuwu_snow_cover_fraction(z, z_e, b)
+                return @allocated @. s =
+                    ClimaLand.Snow.wuwu_snow_cover_fraction(z, z_e, b)
+            end
+            _alloc_wuwu_bcast(s_f, z_f, ze, bs)
+            @test _alloc_wuwu_bcast(s_f, z_f, ze, bs) == 0
+            ze_f = ClimaCore.Fields.zeros(pl_s.space.surface)
+            @. ze_f = ze
+            _alloc_wuwu_bcast(s_f, z_f, ze_f, bs)
+            @test _alloc_wuwu_bcast(s_f, z_f, ze_f, bs) == 0
+        end
+    end
+end
+
+@testset "Topography weights include land fraction and tile area" begin
+    mktempdir() do dir
+        path = joinpath(dir, "tiles.nc")
+        land = ones(6, 3)
+        land[1, 1] = 0.5
+        NCDatasets.NCDataset(path, "c") do ds
+            lon = collect(-150.0:60.0:150.0)
+            NCDatasets.defVar(ds, "lon", lon, ("lon",))
+            NCDatasets.defVar(ds, "lat", [-60.0, 0.0, 60.0], ("lat",))
+            dims = ("lon", "lat")
+            NCDatasets.defVar(ds, "land_fraction", land, dims)
+            NCDatasets.defVar(ds, "mean_elevation", fill(20.0, 6, 3), dims)
+            NCDatasets.defVar(ds, "elevation_variance", fill(9.0, 6, 3), dims)
+        end
+        grid = Snow._topography_tiles(path)
+        # Each polar tile has half the area of an equatorial tile.
+        @test grid.weight[1, :] ≈ [0.25, 1.0, 0.5]
+        @test all(==(20.0), grid.mean)
+        @test all(==(9.0), grid.variance)
+        NCDatasets.NCDataset(path, "a") do ds
+            ds["lat"][:] = [60.0, 0.0, -60.0]
+        end
+        @test_throws ErrorException Snow._topography_tiles(path)
+    end
+end
+
+@testset "Subgrid topographic std LTV helpers" begin
+    # Synthetic 1-deg tiles (-179.5..179.5): unequal-weight dateline pair
+    nx, ny = 360, 180
+    tw = zeros(Float64, nx, ny)
+    tmu = zeros(Float64, nx, ny)
+    tvar = zeros(Float64, nx, ny)
+    tw[1, 90] = 1.0   # [-180, -179], center -179.5
+    tmu[1, 90] = 100.0
+    tw[360, 90] = 3.0 # [179, 180], center +179.5
+    tmu[360, 90] = 300.0
+    @test_throws DimensionMismatch Snow.TileGrid(tw, tmu, zeros(1, 1))
+    grid = Snow.TileGrid(tw, tmu, tvar)
+    footprint_std(footprint, tiles = grid) =
+        Snow._footprint_std(footprint, tiles)
+    # Full-overlap unequal-weight box centered at 180.0
+    mu_u = (1.0 * 100.0 + 3.0 * 300.0) / 4.0
+    sd_u = sqrt((1.0 * (100.0 - mu_u)^2 + 3.0 * (300.0 - mu_u)^2) / 4.0)
+    @test footprint_std(Snow.LatLonBox(180.0, -0.5, 1.0, 0.5)) ≈ sd_u rtol =
+        1e-12
+    # Off-center partial edges [-179.6, 179.8]: tile 1 fx=0.6, tile 360 fx=0.8
+    w1p, w2p = 0.6 * 1.0, 0.8 * 3.0
+    mup = (w1p * 100.0 + w2p * 300.0) / (w1p + w2p)
+    sdp = sqrt((w1p * (100.0 - mup)^2 + w2p * (300.0 - mup)^2) / (w1p + w2p))
+    @test footprint_std(Snow.LatLonBox(0.1, -0.5, 179.7, 0.5)) ≈ sdp rtol =
+        1e-12
+    # True split-wrap across 361 indices [-179.3, 180.3]:
+    # tile 1 receives 0.3 + 0.3 = 0.6 (w=0.6), tile 360 receives 1.0 (w=3.0)
+    w1s, w2s = 0.6 * 1.0, 1.0 * 3.0
+    mus = (w1s * 100.0 + w2s * 300.0) / (w1s + w2s)
+    sds = sqrt((w1s * (100.0 - mus)^2 + w2s * (300.0 - mus)^2) / (w1s + w2s))
+    @test footprint_std(Snow.LatLonBox(0.5, -0.5, 179.8, 0.5)) ≈ sds rtol =
+        1e-12
+    # Full-lon wrap centered at -0.51 covers both tiles exactly once
+    @test footprint_std(Snow.LatLonBox(-0.51, -0.5, 180.0, 0.5)) ≈ sd_u rtol =
+        1e-12
+    # Dateline cap at (180.0, -0.5) radius 2 deg includes pair, excludes 176.5
+    tw[357, 90] = 5.0
+    tmu[357, 90] = 900.0
+    @test footprint_std(Snow.SphericalCap(180.0, -0.5, 2.0)) ≈ sd_u rtol = 1e-12
+    tw[357, 90] = 0.0
+    # Empty box & empty cap return 0
+    @test footprint_std(Snow.LatLonBox(0.0, 0.0, 1.0, 0.5)) == 0.0
+    @test footprint_std(Snow.SphericalCap(0.0, 0.0, 2.0)) == 0.0
+    # Sub-tile box retains within-tile variance; full box/cap combine via LTV
+    tvar[1, 90] = 5625.0
+    tvar[360, 90] = 5625.0
+    @test footprint_std(Snow.LatLonBox(-179.5, -0.5, 0.1, 0.1)) ≈ 75.0 rtol =
+        1e-12
+    sd_ltv = sqrt(5625.0 + sd_u^2)
+    @test footprint_std(Snow.LatLonBox(180.0, -0.5, 1.0, 0.5)) ≈ sd_ltv rtol =
+        1e-12
+    @test footprint_std(Snow.SphericalCap(180.0, -0.5, 2.0)) ≈ sd_ltv rtol =
+        1e-12
+    # Sub-tile cap that misses every tile center uses the enclosing tile
+    @test footprint_std(Snow.SphericalCap(-179.1, -0.1, 0.1)) ≈ 75.0 rtol =
+        1e-12
+    # Polar cap covering full top row with asymmetric longitudes
+    tw_p = zeros(Float64, nx, ny)
+    tmu_p = zeros(Float64, nx, ny)
+    tvar_p = zeros(Float64, nx, ny)
+    tw_p[10, ny] = 2.0
+    tmu_p[10, ny] = 50.0
+    tw_p[250, ny] = 6.0
+    tmu_p[250, ny] = 250.0
+    @test footprint_std(
+        Snow.SphericalCap(15.0, 89.8, 1.5),
+        Snow.TileGrid(tw_p, tmu_p, tvar_p),
+    ) ≈ sqrt(0.25 * 150.0^2 + 0.75 * 50.0^2) rtol = 1e-12
+
+    # Real geographic masked global_box_domain load & MPI-safe validation
+    box = ClimaLand.Domains.global_box_domain(
+        Float32;
+        nelements = (18, 36, 4),
+        npolynomial = 0,
+        depth = 4.0,
+        dz_tuple = (1.5, 0.5),
+        mask_threshold = 0.99f0,
+    )
+    td = LP.create_toml_dict(Float32)
+    m_box = WuWuSnowCoverFractionModel(td, box)
+    @test m_box isa
+          WuWuSnowCoverFractionModel{Float32, <:ClimaCore.Fields.Field}
+    function active_values(field)
+        active = zero(field)
+        active .= 1.0f0
+        return Array(parent(field))[Array(parent(active)) .== 1.0f0]
+    end
+    @test all(x -> isfinite(x) && x >= m_box.z0, active_values(m_box.z_eff))
+    @test maximum(m_box.z_eff) > m_box.z0
+    # Inactive masked NaN ignored; single active NaN/Inf/<0 fails
+    sfc = box.space.surface
+    σ_bad = ClimaCore.Fields.zeros(sfc)
+    fill!(parent(σ_bad), NaN32)
+    zero32 = 0.0f0
+    @. σ_bad = zero32
+    m_ok = WuWuSnowCoverFractionModel(
+        td,
+        10.0f0;
+        σ_topo = σ_bad,
+        surface_space = sfc,
+    )
+    @test all(==(m_ok.z0), active_values(m_ok.z_eff))
+    # Locate a single active entry (value 0.0f0 rather than inactive NaN32)
+    host_σ = Array(parent(σ_bad))
+    act_idx = findfirst(==(0.0f0), host_σ)
+    if !isnothing(act_idx) && ClimaComms.nprocs(ClimaComms.context(sfc)) == 1
+        for bad_val in (NaN32, Inf32, -1.0f-3)
+            host_σ[act_idx] = bad_val
+            copyto!(parent(σ_bad), host_σ)
+            @test_throws AssertionError WuWuSnowCoverFractionModel(
+                td,
+                10.0f0;
+                σ_topo = σ_bad,
+                surface_space = sfc,
+            )
+            host_σ[act_idx] = 0.0f0
+        end
+    end
+    # GLL{4} rectilinear surface smoke (shared nodes)
+    box_gll = ClimaLand.Domains.global_box_domain(
+        Float32;
+        nelements = (6, 12, 4),
+        npolynomial = 3,
+        depth = 4.0,
+        dz_tuple = (1.5, 0.5),
+        mask_threshold = 0.99f0,
+    )
+    m_gll = WuWuSnowCoverFractionModel(td, box_gll)
+    @test all(x -> isfinite(x) && x >= m_gll.z0, active_values(m_gll.z_eff))
+    @test maximum(m_gll.z_eff) > m_gll.z0
 end
