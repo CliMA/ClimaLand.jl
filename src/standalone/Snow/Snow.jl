@@ -305,8 +305,9 @@ Establishes the snow surface temperature parameterization where snow surface tem
 is diagnosed by approximating the energy flux as a gradient between the surface temperature and the average temperature of
 snow over an effective distance scale. The gradient is determined by iteratively solving a consistent surface temperature
 to satisfy Fourier's Law - that the sum of energy fluxes at the surface should equal the gradient of the temperature at the
-snow surface, i.e. Σ(F(T_sfc)) = -κ ∂T/∂x|ₓ₌ₛᵤᵣ, except for once the surface temperature reaches T_freeze, at which point
-leftover energy flux serves to warm up the bulk snow temperature.
+snow surface, i.e. Σ(F(T_sfc)) = -κ ∂T/∂x|ₓ₌ₛᵤᵣ, except once the surface
+temperature reaches `T_freeze`, at which point any negative (downward) surface
+energy residual drives surface melt (see `get_residual_melt_flux`).
 """
 struct EquilibriumGradientTemperatureModel{FT} <:
        AbstractSnowSurfaceTemperatureModel{FT} end
@@ -421,7 +422,7 @@ Base.@kwdef struct SnowParameters{
     κ_snow::KM
     "Timestep of the model (s)"
     Δt::FT
-    "Parameter to prevent dividing by zero when computing snow temperature (m)"
+    "Ice-equivalent virtual heat capacity depth referenced to T_freeze (m)"
     ΔS::FT
     "Snow cover fraction parameterization"
     scf::SCFM
@@ -912,16 +913,12 @@ function ClimaLand.make_update_aux(model::SnowModel{FT}) where {FT}
             parameters.earth_param_set,
         )
 
-        @. p.snow.water_runoff = compute_water_runoff(
-            Y.snow.S,
-            Y.snow.S_l,
-            p.snow.T,
-            p.snow.ρ_snow,
-            p.snow.z_snow,
-            parameters.Ksat,
-            parameters.Δt,
-            parameters.θ_r,
-            parameters.earth_param_set,
+        _update_water_runoff!(
+            p.snow.water_runoff,
+            parameters.density,
+            Y,
+            p,
+            parameters,
         )
 
         @. p.snow.energy_runoff =
@@ -956,39 +953,146 @@ function ClimaLand.make_update_boundary_fluxes(model::SnowModel{FT}) where {FT}
             p.snow.total_water_flux,
             model.parameters.Δt,
         )
-        # We now estimate the phase change flux: if the applied energy flux is such that T > T_f on the next step, use the residual after warming to T_f to melt snow
-        # This estimate uses the current S and q_l.
+        # Split phase change and liquid water flux against the bounded
+        # post-flux, pre-residual-melt state using one shared scalar helper.
         earth_param_set = model.parameters.earth_param_set
-        residual_melt_flux = get_residual_melt_flux(
-            model.parameters.surf_temp,
-            Y,
+        surf_temp = model.parameters.surf_temp
+        raw_residual = get_residual_melt_flux(surf_temp, Y, p, earth_param_set)
+        Δt = model.parameters.Δt
+        ΔS = model.parameters.ΔS
+        _update_snow_phase_and_liquid_flux!(
+            surf_temp,
             p,
+            Y,
+            raw_residual,
+            Δt,
+            ΔS,
             earth_param_set,
-        )
-        _ρ_l = LP.ρ_cloud_liq(earth_param_set)
-        _LH_f0 = LP.LH_f0(earth_param_set)
-        # Energy already used for surface melt cannot also melt the bulk snow.
-        @. p.snow.phase_change_flux = phase_change_flux(
-            Y.snow.U,
-            Y.snow.S,
-            p.snow.q_l,
-            p.snow.applied_energy_flux -
-            _ρ_l * _LH_f0 * residual_melt_flux * p.snow.snow_cover_fraction,
-            model.parameters.Δt,
-            model.parameters.ΔS,
-            earth_param_set,
-        )
-        @. p.snow.liquid_water_flux +=
-            p.snow.phase_change_flux +
-            residual_melt_flux * p.snow.snow_cover_fraction
-        @. p.snow.liquid_water_flux = clip_liquid_water_flux(
-            Y.snow.S_l,
-            Y.snow.S,
-            p.snow.liquid_water_flux,
-            p.snow.applied_water_flux,
-            model.parameters.Δt,
         )
     end
+end
+
+function _update_water_runoff!(
+    water_runoff,
+    density::MinimumDensityModel,
+    Y,
+    p,
+    parameters,
+)
+    @assert isfinite(parameters.Ksat) && parameters.Ksat > 0
+    @assert isfinite(parameters.Δt) && parameters.Δt > 0
+    r_max = drained_liquid_to_ice_ratio(
+        density.ρ_min,
+        parameters.θ_r,
+        parameters.earth_param_set,
+    )
+    @. water_runoff = compute_water_runoff_from_ratio(
+        Y.snow.S,
+        Y.snow.S_l,
+        p.snow.z_snow,
+        parameters.Ksat,
+        parameters.Δt,
+        r_max,
+    )
+    return nothing
+end
+
+function _update_water_runoff!(
+    water_runoff,
+    ::AbstractDensityModel,
+    Y,
+    p,
+    parameters,
+)
+    @. water_runoff = compute_water_runoff(
+        Y.snow.S,
+        Y.snow.S_l,
+        p.snow.T,
+        p.snow.ρ_snow,
+        p.snow.z_snow,
+        parameters.Ksat,
+        parameters.Δt,
+        parameters.θ_r,
+        parameters.earth_param_set,
+    )
+    return nothing
+end
+
+function _update_snow_phase_and_liquid_flux!(
+    ::EquilibriumGradientTemperatureModel{FT},
+    p,
+    Y,
+    raw_residual,
+    Δt,
+    ΔS,
+    earth_param_set,
+) where {FT}
+    _T_f = FT(LP.T_freeze(earth_param_set))
+    T_sfc = p.snow.turbulent_fluxes.T_sfc
+    scf = p.snow.snow_cover_fraction
+    R_req = @. lazy(cap_residual_melt_rate(raw_residual, T_sfc, _T_f, scf))
+    @. p.snow.phase_change_flux = snow_bulk_phase_change_flux(
+        Y.snow.U,
+        Y.snow.S,
+        Y.snow.S_l,
+        p.snow.applied_water_flux,
+        p.snow.liquid_water_flux,
+        p.snow.applied_energy_flux,
+        R_req,
+        Δt,
+        ΔS,
+        earth_param_set,
+    )
+    @. p.snow.liquid_water_flux = snow_total_liquid_water_flux(
+        Y.snow.U,
+        Y.snow.S,
+        Y.snow.S_l,
+        p.snow.applied_water_flux,
+        p.snow.liquid_water_flux,
+        p.snow.applied_energy_flux,
+        R_req,
+        Δt,
+        ΔS,
+        earth_param_set,
+    )
+    return nothing
+end
+
+function _update_snow_phase_and_liquid_flux!(
+    ::BulkSurfaceTemperatureModel{FT},
+    p,
+    Y,
+    raw_residual,
+    Δt,
+    ΔS,
+    earth_param_set,
+) where {FT}
+    zero_ft = zero(FT)
+    @. p.snow.phase_change_flux = snow_bulk_phase_change_flux(
+        Y.snow.U,
+        Y.snow.S,
+        Y.snow.S_l,
+        p.snow.applied_water_flux,
+        p.snow.liquid_water_flux,
+        p.snow.applied_energy_flux,
+        zero_ft,
+        Δt,
+        ΔS,
+        earth_param_set,
+    )
+    @. p.snow.liquid_water_flux = snow_total_liquid_water_flux(
+        Y.snow.U,
+        Y.snow.S,
+        Y.snow.S_l,
+        p.snow.applied_water_flux,
+        p.snow.liquid_water_flux,
+        p.snow.applied_energy_flux,
+        zero_ft,
+        Δt,
+        ΔS,
+        earth_param_set,
+    )
+    return nothing
 end
 
 function ClimaLand.make_compute_exp_tendency(model::SnowModel{FT}) where {FT}

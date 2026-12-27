@@ -2,6 +2,35 @@ ClimaLand.jl Release Notes
 ========================
 main
 ----
+- ![][badge-💥breaking] ![][badge-🐛bugfix] ![][badge-🔥behavioralΔ] Fixed snow
+  sublimation skin energy balance, post-flux phase-change splitting, and
+  virtual snow heat-capacity regularization (zero new parameters; external
+  `lhf = LH_v0 * E` and latent-only snowfall enthalpy `-LH_f0` are unchanged):
+  - Added optional trailing `f_ice = zero(q_sfc)` to
+    `surface_temperature_newton_update` (default `0`, leaving `Soil` unchanged;
+    `SnowModel` passes `1 - q_l`), added `+(1 - q_l) * LH_f0 * ρ_l * vapor_flux`
+    and unified `L_fus` at `T_freeze` in `get_residual_melt_flux` (applying only
+    nonpositive residuals at `T_sfc >= T_freeze` as surface melt), and switched
+    `surface_temp_scaling_length` to `-d0 * expm1(-max(z, 0) / d0)`.
+  - Updated `SnowModel` to share one bounded, branchless external-liquid and
+    inventory-limited phase-change split (preserving newly melted surface water
+    for one step against bulk refreezing), and delegated `phase_change_flux` to
+    the same split.
+  - Referenced the phase-independent virtual heat capacity `ρ_l * ΔS * cp_i` to
+    `T_freeze` (`U = U_f + C * (T - T_freeze)`), removed the `eps(FT)` bias in
+    `liquid_mass_fraction`, and updated snow initialization to use `T_freeze`
+    for all `S > 0` (`T = T_freeze, U = 0` for absent snow). **Restart note:**
+    existing nonempty snow checkpoints must be reinitialized or converted from
+    decoded temperature via `U_new - U_old = ρ_l * ΔS * [cp_i * (T - T_freeze) -
+    cp_s(q_l) * (T - T_0)]` (not silently reinterpreted).
+  - For `MinimumDensityModel`, replaced the discontinuous `T > T_freeze` runoff
+    switch and `heaviside` deadband with continuous fixed-ice drainage to the
+    exact drained-state equilibrium ratio `r = q* * (1 + (1 - b) * q*) /
+    (1 - θ_r)` (`b = ρ_min / ρ_l`, and `q* >= 0` solving
+    `q* * (b + (1 - b) * q*) = θ_r`), vanishing continuously as ice goes to
+    zero. Other `AbstractDensityModel`s (including `NeuralDepthModel`) and the
+    exported 4-argument `maximum_liquid_mass_fraction` retain their existing
+    behavior.
 
 v1.17.4
 ----

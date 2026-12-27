@@ -462,7 +462,7 @@ tag = "ZenithAngleAlbedoModel"
 ["delta_S"]
 value = 0.1
 type = "float"
-description = "Parameter to prevent dividing by zero when computing snow temperature (m)"
+description = "Ice-equivalent virtual heat capacity depth at T_freeze (m)"
 
 ["snow_scalar_roughness_length"]
 value = 1e-3

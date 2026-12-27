@@ -315,15 +315,17 @@ function set_snow_initial_conditions!(
         regridder_type,
         regridder_kwargs = (; extrapolation_bc, interpolation_method),
     )
+    FT = eltype(Y.snow.U)
+    T_freeze = FT(LP.T_freeze(params.earth_param_set))
     Y.snow.S_l .= 0
-    p.snow.T .= enforce_snow_temperature_constraint.(Y.snow.S, p.snow.T)
+    p.snow.T .=
+        enforce_snow_temperature_constraint.(Y.snow.S, p.snow.T, T_freeze)
     Y.snow.U .= ClimaLand.Snow.energy_from_T_and_swe.(
         Y.snow.S,
         p.snow.T,
         params.ΔS,
         params.earth_param_set,
     )
-    FT = eltype(Y.snow.U)
     if :Z in propertynames(Y.snow)
         #no depth field in spin-up file: start with reasonable guess (snow density 333 kg/m^3)
         Y.snow.Z .= FT(3) .* Y.snow.S
@@ -337,16 +339,17 @@ function set_snow_initial_conditions!(
 end
 
 """
-    enforce_snow_temperature_constraint(S::FT, T::FT)
+    enforce_snow_temperature_constraint(S::FT, T::FT, T_freeze::FT)
 
-Enforces the constraint that T < 273.15 if S > 0.
+Clamp initial dry-snow temperature to `min(T, T_freeze)` for all `S > 0`, and
+return `T_freeze` (giving `U = 0`) when `S <= 0`.
 """
-function enforce_snow_temperature_constraint(S::FT, T::FT) where {FT}
-    if S > sqrt(eps(FT)) # if snow is on the ground
-        return min(T, FT(273.15))
-    else
-        return FT(273.16)
-    end
+function enforce_snow_temperature_constraint(
+    S::FT,
+    T::FT,
+    T_freeze::FT,
+) where {FT}
+    return ifelse(S > zero(FT), min(T, T_freeze), T_freeze)
 end
 
 """

@@ -174,10 +174,12 @@ import ClimaLand.Parameters as LP
     @test p.snow.turbulent_fluxes.T_sfc == tsfc_1
     earth_param_set = model.parameters.earth_param_set
     _LH_f0 = LP.LH_f0(earth_param_set)
+    _L_fus = Snow.fusion_latent_heat(earth_param_set)
     @test p.snow.surf_residual_flux ≈
           (
         p.snow.turbulent_fluxes.lhf .+ p.snow.turbulent_fluxes.shf .+
-        p.snow.R_n .+
+        (one(FT) .- p.snow.q_l) .* _LH_f0 .* _ρ_l .*
+        p.snow.turbulent_fluxes.vapor_flux .+ p.snow.R_n .+
         p.snow.κ .* (p.snow.turbulent_fluxes.T_sfc .- p.snow.T) ./
         ClimaLand.Snow.surface_temp_scaling_length.(
             p.snow.κ,
@@ -185,7 +187,7 @@ import ClimaLand.Parameters as LP
             p.snow.z_snow,
             earth_param_set,
         )
-    ) ./ (_LH_f0 * _ρ_l)
+    ) ./ (_L_fus * _ρ_l)
 
     @test p.snow.snow_cover_fraction == @. min(
         2 * p.snow.z_snow ./ FT(0.1) / (p.snow.z_snow ./ FT(0.1) + 1),
@@ -226,15 +228,27 @@ import ClimaLand.Parameters as LP
         p,
         t0,
     )
-    @test (@. ClimaLand.Snow.phase_change_flux(
+    _T_f = FT(LP.T_freeze(earth_param_set))
+    F_wl0 = @. (
+        p.snow.turbulent_fluxes.vapor_flux * p.snow.q_l - p.snow.water_runoff
+    ) * p.snow.snow_cover_fraction
+    R_req = @. Snow.cap_residual_melt_rate(
+        p.snow.surf_residual_flux,
+        p.snow.turbulent_fluxes.T_sfc,
+        _T_f,
+        p.snow.snow_cover_fraction,
+    )
+    @test (@. Snow.snow_bulk_phase_change_flux(
         Y.snow.U,
         Y.snow.S,
-        p.snow.q_l,
-        p.snow.applied_energy_flux -
-        _ρ_l * _LH_f0 * p.snow.surf_residual_flux * p.snow.snow_cover_fraction,
+        Y.snow.S_l,
+        p.snow.applied_water_flux,
+        F_wl0,
+        p.snow.applied_energy_flux,
+        R_req,
         model.parameters.Δt,
         model.parameters.ΔS,
-        model.parameters.earth_param_set,
+        earth_param_set,
     )) == p.snow.phase_change_flux
     # The fluxes stored by the surface temperature solve match a separate
     # solve at the (capped) surface temperature, to within the tolerance of the
@@ -412,14 +426,16 @@ end
         @test all(parent(p.snow.water_runoff) .== 0)
         @test all(parent(p.snow.surf_residual_flux) .< 0)
         @test all(parent(dY.snow.S_l) .> 0)
-        # Remove evaporation to compare the phase change with its energy supply.
-        melt_energy = @. ρL_f * (
-            dY.snow.S_l +
-            p.snow.turbulent_fluxes.vapor_flux *
-            p.snow.q_l *
-            p.snow.snow_cover_fraction
-        )
-        @test isapprox(melt_energy, dY.snow.U; rtol = FT(1e-4))
+        # Check isothermal melt energy balance dU/dt ≈ ρ (h_i dS/dt + L dS_l/dt)
+        # under the freezing-referenced virtual heat capacity.
+        δ_tf = T_freeze - FT(LP.T_0(earth_param_set))
+        h_i =
+            FT(LP.cp_i(earth_param_set)) * δ_tf - FT(LP.LH_f0(earth_param_set))
+        L_fus = FT(Snow.fusion_latent_heat(earth_param_set))
+        _ρ_l_s = FT(LP.ρ_cloud_liq(earth_param_set))
+        melt_energy = @. _ρ_l_s * (h_i * dY.snow.S + L_fus * dY.snow.S_l)
+        atol_u = FT === Float32 ? FT(1e-2) : FT(1e-9)
+        @test isapprox(melt_energy, dY.snow.U; rtol = FT(1e-4), atol = atol_u)
         @test all(
             abs.(parent(p.snow.phase_change_flux)) .<=
             FT(1e-4) .* abs.(parent(p.snow.surf_residual_flux)),
@@ -446,6 +462,7 @@ end
         p.snow.turbulent_fluxes.T_sfc .= T_freeze
         p.snow.turbulent_fluxes.lhf .= 0
         p.snow.turbulent_fluxes.shf .= 0
+        p.snow.turbulent_fluxes.vapor_flux .= 0
         p.snow.z_snow .= eps(FT)^2
         p.snow.T .= T_freeze
         p.snow.R_n .= FT(-1000)
@@ -456,6 +473,9 @@ end
             earth_param_set,
         )
         @test all(isfinite, parent(residual))
-        @test all(parent(residual) .≈ FT(-1000) / ρL_f)
+        ρL_fus =
+            LP.ρ_cloud_liq(earth_param_set) *
+            Snow.fusion_latent_heat(earth_param_set)
+        @test all(parent(residual) .≈ FT(-1000) / ρL_fus)
     end
 end

@@ -48,6 +48,34 @@ maximum_snow_cover_fraction!(
 
 ## Computing fluxes for snow
 
+!!! note "Latent heat flux reference enthalpy convention"
+    [`SnowModel`](@ref) stores internal energy under the liquid-water-at-`T_0`
+    reference enthalpy convention (`h_l(T_0) = 0`, `h_i(T_0) = -LH_f0`,
+    `h_v(T_0) = LH_v0`, where `h_v(T_0)` is a reference enthalpy, not vapor
+    internal energy, and `shf` carries the vapor sensible/geopotential part).
+    Only the phase-independent virtual heat capacity `ρ_l * ΔS * cp_i` is
+    referenced to `T_freeze` (`U = U_f + C * (T - T_freeze)`), while real snow
+    storage and the latent-only incoming snowfall convention (`-LH_f0` per kg)
+    remain unchanged. The reported per-snow-area turbulent latent heat flux
+    `lhf = LH_v0 * E` (where `E = ρ_l * vapor_flux` in kg/(m² s)) represents the
+    reference latent component of exchanged vapor energy; the fusion-enthalpy
+    jump `(1 - q_l) * LH_f0 * E` is accounted for in the prognostic ice-mass
+    budget rather than in `lhf` itself, so `lhf` is consistent with bulk `dU/dt`
+    under this convention. When comparing snow-tile `lhf` against diagnostic
+    products that apply `LH_s0 = LH_v0 + LH_f0` over snow/ice, add the reference
+    jump `(1 - q_l) * LH_f0 * E` on snow-covered area (matching sign and area
+    weighting conventions) rather than comparing `lhf` directly to `LH_s0 * E`.
+
+!!! note "Liquid-water drainage on MinimumDensityModel"
+    For `MinimumDensityModel`, snow runoff drains excess liquid at fixed
+    ice toward the exact drained-state equilibrium ratio
+    `r = q* * (1 + (1 - b) * q*) / (1 - θ_r)`, where `b = ρ_min / ρ_l` and
+    `q* >= 0` is the positive root of `q* * (b + (1 - b) * q*) = θ_r`, without
+    a `T > T_freeze` switch. Other `AbstractDensityModel`s (including
+    `NeuralDepthModel`) retain the existing `compute_water_runoff` /
+    `maximum_liquid_mass_fraction` fallback (which includes the `T > T_freeze`
+    switch).
+
 ```@docs
 ClimaLand.Snow.snow_boundary_fluxes!
 ClimaLand.Snow.phase_change_flux
