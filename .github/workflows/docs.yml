@@ -28,7 +28,7 @@ jobs:
       # The cached registry can predate the versions in docs/Manifest.toml
       - name: Install dependencies
         run: julia --project=docs/ -e 'using Pkg; Pkg.Registry.update(); Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate(); Pkg.precompile()'
-      - uses: CliMA/ClimaAtmos.jl/.github/actions/julia-depot-save@e2f46334529328d760d76eee5dcc6ef40a959084
+      - uses: CliMA/ClimaAtmos.jl/.github/actions/julia-depot-save@2340812da93d0f5cec5008f2d252c22d7a96722a
         with:
           key: ${{ steps.depot.outputs.key }}
           cache-hit: ${{ steps.depot.outputs.cache-hit }}
