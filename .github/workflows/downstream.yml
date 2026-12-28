@@ -49,7 +49,7 @@ jobs:
           julia -O0 --project=ClimaCoupler.jl/experiments/AMIP/ -e 'using Pkg; Pkg.instantiate()'
           julia -O0 --project=ClimaCoupler.jl/experiments/AMIP/ -e 'using Pkg; Pkg.develop(; path = ".")'
           julia -O0 --project=ClimaCoupler.jl/experiments/AMIP/ ClimaCoupler.jl/experiments/test/runtests.jl
-      - uses: CliMA/ClimaAtmos.jl/.github/actions/julia-depot-save@e2f46334529328d760d76eee5dcc6ef40a959084
+      - uses: CliMA/ClimaAtmos.jl/.github/actions/julia-depot-save@2340812da93d0f5cec5008f2d252c22d7a96722a
         if: ${{ !cancelled() }}
         with:
           key: ${{ steps.depot.outputs.key }}

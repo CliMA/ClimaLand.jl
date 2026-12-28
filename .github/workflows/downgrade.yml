@@ -49,7 +49,7 @@ jobs:
           CLIMALAND_TEST_GROUP: ${{ matrix.test_group }}
           # Limit the tests to two workers so they do not run out of memory
           PTR_NUM_JOBS: '2'
-      - uses: CliMA/ClimaAtmos.jl/.github/actions/julia-depot-save@e2f46334529328d760d76eee5dcc6ef40a959084
+      - uses: CliMA/ClimaAtmos.jl/.github/actions/julia-depot-save@2340812da93d0f5cec5008f2d252c22d7a96722a
         if: ${{ !cancelled() }}
         with:
           key: ${{ steps.depot.outputs.key }}
