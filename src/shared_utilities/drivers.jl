@@ -1052,21 +1052,32 @@ surface air density `ρ_sfc`.
 end
 
 """
-    surface_temperature_newton_update(inputs, param_set, thermo_params, g_h, ρ_sfc, q_sfc,
-                                      ∂q_sfc∂T, T_below, r, T_max, ϵ, σ, SW_n, LW_d)
+    surface_temperature_newton_update(
+        inputs, param_set, thermo_params, g_h, ρ_sfc, q_sfc, ∂q_sfc∂T,
+        T_below, r, T_max, ϵ, σ, SW_n, LW_d, f_ice = zero(q_sfc),
+    )
 
 Return the Newton update `clamp(T + ΔT, T / 2, T_max)` [K] of the temperature
 `T = inputs.T_sfc_guess` of a surface with zero heat capacity, connected by the
 thermal resistance `r` [m² K/W] to a layer at temperature `T_below` [K], with
 `ΔT = -f(T)/f'(T)` and
 
-    r f(T) = r (SW_n + LW_n(T) + L(T) + H(T)) + (T - T_below),
+    r f(T) = r (SW_n + LW_n + L + H + f_ice LH_f0 E) + (T - T_below),
 
 where all fluxes are positive upward and `LW_n = -ϵ (LW_d - σ T⁴)`. The latent
 and sensible heat fluxes `L` and `H` are evaluated with the SurfaceFluxes.jl
 `inputs`, the heat conductance `g_h` [m/s], the surface air density `ρ_sfc`
 [kg/m³], and the surface specific humidity `q_sfc` [kg/kg]; `f'(T)` uses its
-derivative `∂q_sfc∂T` [1/K] and neglects those of `g_h` and `ρ_sfc`. The cap
+derivative `∂q_sfc∂T` [1/K] and neglects those of `g_h` and `ρ_sfc`. The
+optional `f_ice ∈ [0, 1]` (unitless, default `0`) is the solid-ice fraction of
+the evaporating surface (`1 - q_l` for snow). Under the liquid-water-at-`T_0`
+reference enthalpy convention (`h_l(T_0) = 0`, `h_i(T_0) = -LH_f0`,
+`h_v(T_0) = LH_v0`, where `E = ρ_l vapor_flux` [kg/(m² s)] is per-snow-area
+vapor flux), this constant-reference approximation adds `f_ice LH_f0 E` to the
+zero-mass skin energy balance (omitting sensible-enthalpy differences from
+`T_0`) and uses the approximate Jacobian factor `LH_v0 + f_ice LH_f0` in
+`f'(T)` (also neglecting derivatives of `g_h`, `ρ_sfc`, and the vapor-enthalpy
+part of `H`). The cap
 `T_max` [K] applies within the Monin-Obukhov iterations, so the fluxes of the
 solve are those at the capped temperature; the energy that would warm the
 surface above `T_max` goes into phase change. The floor `T / 2` limits a
@@ -1091,6 +1102,7 @@ function surface_temperature_newton_update(
     σ,
     SW_n,
     LW_d,
+    f_ice = zero(q_sfc),
 )
     T_sfc = inputs.T_sfc_guess
     E = SurfaceFluxes.evaporation(
@@ -1118,10 +1130,12 @@ function surface_temperature_newton_update(
         E,
     )
     _LH_v0 = Thermodynamics.Parameters.LH_v0(thermo_params)
+    _LH_f0 = Thermodynamics.Parameters.LH_f0(thermo_params)
     cp_d = Thermodynamics.Parameters.cp_d(thermo_params)
+    L_vap_eff = _LH_v0 + f_ice * _LH_f0
     LW_n = -ϵ * (LW_d - σ * T_sfc^4)
-    F = SW_n + LW_n + L + H
-    ∂F∂T = 4 * ϵ * σ * T_sfc^3 + ρ_sfc * g_h * (_LH_v0 * ∂q_sfc∂T + cp_d)
+    F = SW_n + LW_n + L + H + f_ice * _LH_f0 * E
+    ∂F∂T = 4 * ϵ * σ * T_sfc^3 + ρ_sfc * g_h * (L_vap_eff * ∂q_sfc∂T + cp_d)
     ΔT = -(r * F + (T_sfc - T_below)) / (r * ∂F∂T + 1)
     return clamp(T_sfc + ΔT, T_sfc / 2, T_max)
 end

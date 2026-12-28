@@ -453,20 +453,59 @@ since 0 < z-per-ground-area <= z-per-snow-area, which means the reference depth 
 """
 function surface_temp_scaling_length(κ, ρ, z, earth_param_set)
     d0 = diurnal_damping_depth(κ, ρ, earth_param_set)
-    return d0 * (1 - exp(-z / d0))
+    z_pos = max(z, zero(z))
+    return -d0 * expm1(-z_pos / d0)
 end
 
 """
     liquid_mass_fraction(S::FT, S_l::FT)::FT where {FT}
 
-Diagnoses the liquid mass fraction from the prognostic variables S_l and S,
-while preventing from division by zero and enforcing that q_l = S_l/S must
-lie between 0 and 1.
+Diagnoses the liquid mass fraction `S_l / S` clamped to `[0, 1]` for `S > 0`
+(including sub-`eps(FT)` snow) without `eps(FT)` bias, returning `0` for
+`S <= 0` and propagating `NaN`.
 """
 function liquid_mass_fraction(S::FT, S_l::FT)::FT where {FT}
-    S_safe = max(S, eps(FT))
-    S_l_safe = min(max(S_l, FT(0)), S_safe)
-    return S_l_safe / S_safe
+    zero_ft = zero(FT)
+    S_pos = max(S, zero_ft)
+    A = min(max(S_l, zero_ft), S_pos)
+    return A / ifelse(S_pos > zero_ft, S_pos, one(FT))
+end
+
+"""
+    snow_freezing_energy(S, A, earth_param_set)
+
+Return the snowpack internal energy per ground area at `T_freeze` (J/m²),
+`ρ_l * (I * h_i + A * h_l)`, where `I = S - A`, `δ = T_freeze - T_0`,
+`h_i = cp_i * δ - LH_f0`, and `h_l = cp_l * δ`. Independent of the virtual
+heat capacity `ΔS`, with exact affine slope `∂U_f / ∂A = ρ_l * L_fus`.
+"""
+@inline function snow_freezing_energy(S, A, earth_param_set)
+    _ρ_l = oftype(S, LP.ρ_cloud_liq(earth_param_set))
+    _cp_i = oftype(S, LP.cp_i(earth_param_set))
+    _cp_l = oftype(S, LP.cp_l(earth_param_set))
+    _LH_f0 = oftype(S, LP.LH_f0(earth_param_set))
+    δ =
+        oftype(S, LP.T_freeze(earth_param_set)) -
+        oftype(S, LP.T_0(earth_param_set))
+    h_i = _cp_i * δ - _LH_f0
+    h_l = _cp_l * δ
+    I = S - A
+    return _ρ_l * (I * h_i + A * h_l)
+end
+
+"""
+    snow_heat_capacity(S, A, _ΔS, earth_param_set)
+
+Return the snowpack heat capacity per ground area (J/(m² K)),
+`ρ_l * ((I + _ΔS) * cp_i + A * cp_l)` with `I = S - A`, using a
+phase-independent ice-equivalent virtual heat capacity `_ΔS`.
+"""
+@inline function snow_heat_capacity(S, A, _ΔS, earth_param_set)
+    _ρ_l = oftype(S, LP.ρ_cloud_liq(earth_param_set))
+    _cp_i = oftype(S, LP.cp_i(earth_param_set))
+    _cp_l = oftype(S, LP.cp_l(earth_param_set))
+    I = S - A
+    return _ρ_l * ((I + _ΔS) * _cp_i + A * _cp_l)
 end
 
 """
@@ -476,12 +515,10 @@ end
                           _ΔS::FT,
                           earth_param_set) where {FT}
 
-Computes the bulk snow temperature from the snow water equivalent S,
-energy per unit area U, liquid water fraction q_l, and specific heat
-capacity c_s, along with other needed parameters.
-
-If there is no snow (U = S = q_l = 0), the bulk temperature is the reference temperature,
-which is 273.16K.
+Computes the bulk snow temperature `T_freeze + (U - U_f) / C` from snow water
+equivalent `S`, energy per ground area `U`, liquid mass fraction `q_l`, and
+ice-equivalent virtual heat capacity depth `_ΔS`. For `U = S = q_l = 0` (and in
+the `C = 0` empty limit when `_ΔS = 0`), returns `T_freeze`; propagates `NaN`.
 """
 function snow_bulk_temperature(
     U::FT,
@@ -490,14 +527,19 @@ function snow_bulk_temperature(
     _ΔS::FT,
     earth_param_set,
 ) where {FT}
-    S_safe = max(S, FT(0))
-    _ρ_l = FT(LP.ρ_cloud_liq(earth_param_set))
-    _T_ref = FT(LP.T_0(earth_param_set))
-    _LH_f0 = FT(LP.LH_f0(earth_param_set))
-    cp_s = specific_heat_capacity(q_l, earth_param_set)
-    return _T_ref +
-           (U + _ρ_l * _LH_f0 * S_safe * (1 - q_l)) /
-           (_ρ_l * cp_s * (S_safe + _ΔS))
+    zero_ft = zero(FT)
+    S_safe = max(S, zero_ft)
+    A = S_safe * q_l
+    U_f = snow_freezing_energy(S_safe, A, earth_param_set)
+    C = snow_heat_capacity(S_safe, A, _ΔS, earth_param_set)
+    _T_freeze = FT(LP.T_freeze(earth_param_set))
+    C_safe = ifelse(C > zero_ft, C, one(FT))
+    dU = U - U_f
+    return ifelse(
+        C > zero_ft,
+        _T_freeze + dU / C_safe,
+        ifelse(isfinite(dU) & !isnan(C), _T_freeze, dU + C),
+    )
 end
 
 """
@@ -522,8 +564,11 @@ end
 """
     maximum_liquid_mass_fraction(ρ_snow::FT, T::FT, θ_r::FT, earth_param_set) where {FT}
 
-Computes the maximum liquid water mass fraction, given
-the density of the snow ρ_snow and other parameters.
+Computes the maximum liquid water mass fraction, given the density of the snow
+`ρ_snow` and other parameters. Returns `0` for `T > T_freeze`. Used by the
+fallback `compute_water_runoff` path for non-`MinimumDensityModel` density
+models (such as `NeuralDepthModel`); `MinimumDensityModel` uses the continuous
+drained-state equilibrium ratio via `drained_liquid_to_ice_ratio` instead.
 """
 function maximum_liquid_mass_fraction(
     ρ_snow::FT,
@@ -604,10 +649,61 @@ function compute_water_runoff(
 end
 
 """
-     phase_change_flux(U::FT, S::FT, q_l::FT, energy_flux::FT, Δt::FT, ΔS::FT, earth_param_set) where {FT}
+    drained_liquid_to_ice_ratio(ρ_min, θ_r, earth_param_set)
 
-Computes the volume flux of liquid water undergoing phase change, given the
-applied energy flux and current state of U,S,q_l.
+Return the exact drained-state equilibrium liquid-to-ice mass ratio
+`r = q* / (1 - q*)` for `MinimumDensityModel` (`ρ_snow / ρ_l = b + (1 - b) q`,
+`b = ρ_min / ρ_l`), where `q*` solves `q* * (b + (1 - b) * q*) = θ_r`.
+Evaluates the equivalent pole-free identity
+`r = q* * (1 + (1 - b) * q*) / (1 - θ_r)` so `r` remains finite even when `q*`
+rounds to `1` near `θ_r = prevfloat(one(FT))`. Validates `0 < b <= 1` and
+`0 <= θ_r < 1` (intended to be called once outside GPU broadcasts).
+"""
+@inline function drained_liquid_to_ice_ratio(ρ_min, θ_r, earth_param_set)
+    FT = typeof(float(zero(ρ_min) + zero(θ_r)))
+    zero_ft = zero(FT)
+    one_ft = one(FT)
+    _ρ_l = FT(LP.ρ_cloud_liq(earth_param_set))
+    b = FT(ρ_min) / _ρ_l
+    θ = FT(θ_r)
+    @assert isfinite(b) && zero_ft < b <= one_ft
+    @assert isfinite(θ) && zero_ft <= θ < one_ft
+    disc = b * b + FT(4) * (one_ft - b) * θ
+    q_star = FT(2) * θ / (b + sqrt(disc))
+    r = q_star * (one_ft + (one_ft - b) * q_star) / (one_ft - θ)
+    @assert isfinite(r) && r >= zero_ft
+    return r
+end
+
+"""
+    compute_water_runoff_from_ratio(S, S_l, z, Ksat, Δt, r_max)
+
+Compute the per-ground-area snow liquid-water runoff rate (m LWE/s, nonpositive)
+for a fixed equilibrium liquid-to-ice mass ratio `r_max >= 0` without a
+temperature switch: `S_safe = max(S, 0)`, `A = min(max(S_l, 0), S_safe)`,
+`I = S_safe - A`, `runoff = -max(A - r_max * I, 0) / τ` with
+`τ = max(Δt, z / Ksat)`. Uses `min`/`max` rather than `clamp` or `heaviside` so
+`NaN` propagates from `S` and `S_l` and no `eps(FT)` deadband is introduced.
+"""
+@inline function compute_water_runoff_from_ratio(S, S_l, z, Ksat, Δt, r_max)
+    τ = runoff_timescale(promote(z, Ksat, Δt)...)
+    zero_s = zero(S)
+    S_safe = max(S, zero_s)
+    A = min(max(S_l, zero_s), S_safe)
+    I = S_safe - A
+    return -max(A - r_max * I, zero_s) / τ
+end
+
+"""
+    phase_change_flux(
+        U::FT, S::FT, q_l::FT, energy_flux::FT, Δt::FT, ΔS::FT, earth_param_set,
+    ) where {FT}
+
+Compute the inventory-bounded bulk liquid-water phase-change flux (m LWE/s,
+positive for freezing) for fixed total mass by delegating to
+`snow_phase_change_split` with `F_w = F_wl0 = R_req = 0` and
+`S_l = max(S, 0) * q_l`. `ΔS` is retained for signature compatibility and is
+unused at `T_freeze`.
 """
 function phase_change_flux(
     U::FT,
@@ -618,33 +714,111 @@ function phase_change_flux(
     ΔS::FT,
     earth_param_set,
 ) where {FT}
-    S_safe = max(S, FT(0))
-
-    energy_at_T_freeze =
-        energy_from_q_l_and_swe(S_safe, q_l, ΔS, earth_param_set)
-    Upred = U - energy_flux * Δt
-    energy_excess = Upred - energy_at_T_freeze
-    _LH_f0 = LP.LH_f0(earth_param_set)
-    _ρ_liq = LP.ρ_cloud_liq(earth_param_set)
-    _cp_i = LP.cp_i(earth_param_set)
-    _cp_l = LP.cp_l(earth_param_set)
-    _T_ref = LP.T_0(earth_param_set)
-    _T_freeze = LP.T_freeze(earth_param_set)
-    if energy_excess > 0 || (energy_excess < 0 && q_l > sqrt(eps(FT)))
-        return -energy_excess / Δt / _ρ_liq /
-               ((_cp_l - _cp_i) * (_T_freeze - _T_ref) + _LH_f0)
-    else
-        return FT(0)
-    end
+    zero_ft = zero(FT)
+    S_safe = max(S, zero_ft)
+    return snow_phase_change_split(
+        U,
+        S_safe,
+        S_safe * q_l,
+        zero_ft,
+        zero_ft,
+        energy_flux,
+        zero_ft,
+        Δt,
+        ΔS,
+        earth_param_set,
+    ).B
 end
+
+"""
+    fusion_latent_heat(earth_param_set)
+
+Return the specific latent heat of fusion at `T_freeze` (J/kg):
+`LH_f0 + (cp_l - cp_i) * (T_freeze - T_0)`.
+"""
+@inline function fusion_latent_heat(earth_param_set)
+    return LP.LH_f0(earth_param_set) +
+           (LP.cp_l(earth_param_set) - LP.cp_i(earth_param_set)) *
+           (LP.T_freeze(earth_param_set) - LP.T_0(earth_param_set))
+end
+
+"""
+    cap_residual_melt_rate(raw_residual, T_sfc, T_f, scf)
+
+Convert the per-snow-area raw skin residual `raw_residual = J / (ρ_l L_fus)`
+(m LWE/s, negative for downward excess energy) into the ground-area requested
+surface melt rate. Only nonpositive residuals when the skin is capped at
+`T_sfc >= T_f` produce surface melt; off-cap numerical residuals and positive
+residuals yield `0`. Propagates `NaN` from `T_sfc`, `raw_residual`, and `scf`.
+"""
+@inline function cap_residual_melt_rate(raw_residual, T_sfc, T_f, scf)
+    zero_r = zero(raw_residual)
+    val = ifelse(T_sfc >= T_f, min(raw_residual, zero_r), zero_r)
+    return scf *
+           ifelse(isnan(T_sfc) | isnan(raw_residual), oftype(val, NaN), val)
+end
+
+"""
+    snow_phase_change_split(
+        U, S, S_l, F_w, F_wl0, F_e, R_req, Δt, ΔS, earth_param_set,
+    )
+
+Branchless single-step snow liquid-water and phase-change split for positive
+`Δt` (s). All fluxes are per ground area and positive upward (loss from snow):
+applied total water `F_w` (m LWE/s), raw external liquid `F_wl0` (m LWE/s),
+applied total energy `F_e` (W/m²), and requested surface residual melt/freeze
+`R_req` (m LWE/s).
+
+Uses the same bounded external liquid rate `E_l` in both predictor and final
+flux assignment, bounds `R` by pre-melt ice/liquid inventory, and bounds the
+ungated bulk phase-change request `B_req` by remaining pre-melt/pre-freeze
+inventory so newly melted surface water is protected for one step against bulk
+refreezing (and newly frozen ice cannot fund bulk melt). Uses
+`fusion_latent_heat` at `T_freeze` consistently with `get_residual_melt_flux`.
+"""
+@inline function snow_phase_change_split(
+    U,
+    S,
+    S_l,
+    F_w,
+    F_wl0,
+    F_e,
+    R_req,
+    Δt,
+    _ΔS,
+    earth_param_set,
+)
+    zero_s = zero(S)
+    S_pred = max(S - Δt * F_w, zero_s)
+    F_lo = (S_l - S_pred) / Δt
+    F_hi = S_l / Δt
+    E_l = clamp(F_wl0, F_lo, F_hi)
+    A = clamp(S_l - Δt * E_l, zero_s, S_pred)
+    I = S_pred - A
+    R = clamp(R_req, -I / Δt, A / Δt)
+    U_f = snow_freezing_energy(S_pred, A, earth_param_set)
+    ρ_l = oftype(S_pred, LP.ρ_cloud_liq(earth_param_set))
+    L_fus = oftype(S_pred, fusion_latent_heat(earth_param_set))
+    B_req = (U_f - (U - Δt * (F_e - ρ_l * L_fus * R))) / (Δt * ρ_l * L_fus)
+    zero_r = zero(R)
+    I_rate = max(zero_r, I / Δt - max(-R, zero_r))
+    A_rate = max(zero_r, A / Δt - max(R, zero_r))
+    B = clamp(B_req, -I_rate, A_rate)
+    F_wl = clamp(E_l + R + B, F_lo, F_hi)
+    return (; B, F_wl, E_l, R, B_req, S_pred, A, I)
+end
+
+@inline snow_bulk_phase_change_flux(args...) =
+    snow_phase_change_split(args...).B
+@inline snow_total_liquid_water_flux(args...) =
+    snow_phase_change_split(args...).F_wl
 
 """
     energy_from_q_l_and_swe(S::FT, q_l::FT, ΔS::FT, earth_param_set) where {FT}
 
-A helper function for compute the snow energy per unit area, given snow
-water equivalent S, liquid fraction q_l, and snow model parameters.
-
-This assumes that the snow is at the freezing point.
+Compute the snow internal energy per ground area at `T_freeze` (J/m²) given snow
+water equivalent `S` and liquid mass fraction `q_l`. `_ΔS` is retained for
+signature compatibility and does not affect the freezing-point energy.
 """
 function energy_from_q_l_and_swe(
     S::FT,
@@ -652,22 +826,15 @@ function energy_from_q_l_and_swe(
     _ΔS::FT,
     earth_param_set,
 ) where {FT}
-    _T_freeze = FT(LP.T_freeze(earth_param_set))
-    _ρ_l = FT(LP.ρ_cloud_liq(earth_param_set))
-    _T_ref = FT(LP.T_0(earth_param_set))
-    _LH_f0 = FT(LP.LH_f0(earth_param_set))
-    c_snow = specific_heat_capacity(q_l, earth_param_set)
-    return _ρ_l * (S + _ΔS) * c_snow * (_T_freeze - _T_ref) -
-           _ρ_l * S * (1 - q_l) * _LH_f0
+    return snow_freezing_energy(S, S * q_l, earth_param_set)
 end
 
 """
     energy_from_T_and_swe(S::FT, T::FT, _ΔS::FT, earth_param_set) where {FT}
 
-A helper function for compute the snow energy per unit area, given snow
-water equivalent S, bulk temperature T, and snow model parameters.
-
-The liquid mass fraction is assumed to be zero if T<=T_freeze, and 1 otherwise.
+Compute snow internal energy per ground area from snow water equivalent `S`,
+bulk temperature `T`, and ice-equivalent virtual heat capacity depth `_ΔS`.
+Uses dry ice for `T <= T_freeze` and liquid water for `T > T_freeze`.
 """
 function energy_from_T_and_swe(
     S::FT,
@@ -675,19 +842,11 @@ function energy_from_T_and_swe(
     _ΔS::FT,
     earth_param_set,
 ) where {FT}
-    _ρ_l = FT(LP.ρ_cloud_liq(earth_param_set))
-    _T_ref = FT(LP.T_0(earth_param_set))
     _T_freeze = FT(LP.T_freeze(earth_param_set))
-    _LH_f0 = FT(LP.LH_f0(earth_param_set))
-    _cp_i = FT(LP.cp_i(earth_param_set))
-    _cp_l = FT(LP.cp_l(earth_param_set))
-
-    if T <= _T_freeze
-        return _ρ_l * _cp_i * (S + _ΔS) * (T - _T_ref) - _ρ_l * S * _LH_f0
-    else
-        return _ρ_l * (S + _ΔS) * _cp_l * (T - _T_ref)
-    end
-
+    A = ifelse(T > _T_freeze, S, zero(S))
+    U_f = snow_freezing_energy(S, A, earth_param_set)
+    C = snow_heat_capacity(S, A, _ΔS, earth_param_set)
+    return U_f + C * (T - _T_freeze)
 end
 
 """
@@ -812,9 +971,10 @@ snow surface temperature.
 
 It makes this estimate by incrementing the initial guess for snow surface temperature
 `T_0` (stored in `inputs`) by the Newton update ΔT, where `ΔT = -f(T_0)/f'(T_0)` and
-f(T) = SW_n + LW_n(T) + H(T) + L(T) +κ(T-T̄)/d = 0, and capping the result at the
-freezing temperature, with `ClimaLand.surface_temperature_newton_update` and the
-thermal resistance `d/κ` between the surface and the bulk snow.
+f(T) = SW_n + LW_n(T) + H(T) + L(T) + (1 - q_l) LH_f0 E(T) + κ(T - T̄)/d = 0,
+and capping the result at the freezing temperature, with
+`ClimaLand.surface_temperature_newton_update` (passing `f_ice = 1 - q_l`) and
+the thermal resistance `d/κ` between the surface and the bulk snow.
 """
 function update_T_sfc_scheme(
     ζ,
@@ -870,6 +1030,7 @@ function update_T_sfc_scheme(
         σ,
         SW_n,
         LW_d,
+        one(q_l) - q_l,
     )
 end
 
@@ -902,7 +1063,7 @@ end
     )
 
 Solves for T satisfying:
-(A) f(T) = SW_n + LW_n(T) + H(T) + L(T) +κ(T-T̄)/d = 0
+(A) f(T) = SW_n + LW_n(T) + H(T) + L(T) + (1 - q_l) LH_f0 E(T) + κ(T - T̄)/d = 0
 
 by
 (1) first defining the update_T(T; ...) and update_q(T; ...) functions, which create
@@ -1165,16 +1326,21 @@ function get_residual_melt_flux(
 end
 
 """
-    get_residual_melt_flux(surf_temp::EquilibriumGradientTemperatureModel, Y, p)
+    get_residual_melt_flux(
+        surf_temp::EquilibriumGradientTemperatureModel, Y, p, earth_param_set,
+    )
 
 Returns any residual melt flux as defined by the surface temperature parameterization choice;
-The EquilibriumGradientTemperatureModel parameterization solves for `T_sfc` satisfying
-`F_sfc(T_sfc) = (LH + SH + R_n) = -κ(T_sfc - T)/d = 0 `. In the case where the solved T_sfc is larger than
-T_freeze, we use T_freeze, and the residual of `F_sfc(T_sfc) + κ(T_sfc - T)/d` is interpreted as an 
-energy flux that goes phase change, and not changing the temperature. This function computes that 
-additional flux of liquid water.
-
-A negative value indicates increasing liquid water.
+The `EquilibriumGradientTemperatureModel` solves for `T_sfc` satisfying
+`F_sfc(T_sfc) + κ(T_sfc - T)/d = 0`, where
+`F_sfc = lhf + shf + (1 - q_l) LH_f0 ρ_l vapor_flux + R_n` (W/m², per snow area)
+includes the constant-reference ice-to-liquid enthalpy jump under the
+liquid-water-at-`T_0` reference enthalpy convention (`h_l(T_0) = 0`,
+`h_i(T_0) = -LH_f0`, `h_v(T_0) = LH_v0`). Writes and returns the raw
+per-snow-area residual `J / (ρ_l L_fus)` (m LWE/s) in
+`p.snow.surf_residual_flux`, where `L_fus = fusion_latent_heat(earth_param_set)`
+at `T_freeze`. Only nonpositive residuals when `T_sfc >= T_freeze` are applied
+as surface melt (via `cap_residual_melt_rate`).
 """
 function get_residual_melt_flux(
     surf_temp::EquilibriumGradientTemperatureModel{FT},
@@ -1182,19 +1348,25 @@ function get_residual_melt_flux(
     p,
     earth_param_set,
 ) where {FT}
-    _LH_f0 = LP.LH_f0(earth_param_set)
-    _ρ_l = LP.ρ_cloud_liq(earth_param_set)
+    _LH_f0 = FT(LP.LH_f0(earth_param_set))
+    _ρ_l = FT(LP.ρ_cloud_liq(earth_param_set))
+    ρL_ref = _LH_f0 * _ρ_l
+    ρL_fus = _ρ_l * FT(fusion_latent_heat(earth_param_set))
+    one_ft = one(FT)
+    eps_ft = eps(FT)
     κ = p.snow.κ
     ρ = p.snow.ρ_snow
     z = p.snow.z_snow
     @. p.snow.surf_residual_flux =
         (
-            p.snow.turbulent_fluxes.lhf .+ p.snow.turbulent_fluxes.shf .+
+            p.snow.turbulent_fluxes.lhf +
+            p.snow.turbulent_fluxes.shf +
+            (one_ft - p.snow.q_l) *
+            ρL_ref *
+            p.snow.turbulent_fluxes.vapor_flux +
             p.snow.R_n +
-            κ * (p.snow.turbulent_fluxes.T_sfc - p.snow.T)/max(
-                surface_temp_scaling_length(κ, ρ, z, earth_param_set),
-                eps(FT),
-            )
-        )/(_LH_f0*_ρ_l)
+            κ * (p.snow.turbulent_fluxes.T_sfc - p.snow.T) /
+            max(surface_temp_scaling_length(κ, ρ, z, earth_param_set), eps_ft)
+        ) / ρL_fus
     return p.snow.surf_residual_flux
 end
