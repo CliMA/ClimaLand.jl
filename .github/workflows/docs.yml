@@ -20,7 +20,7 @@ jobs:
         with:
           version: '1.13'
       - id: depot
-        uses: CliMA/ClimaAtmos.jl/.github/actions/julia-depot-restore@e2f46334529328d760d76eee5dcc6ef40a959084
+        uses: CliMA/ClimaAtmos.jl/.github/actions/julia-depot-restore@2340812da93d0f5cec5008f2d252c22d7a96722a
         with:
           prefix: docs-julia1.13-${{ runner.os }}
           hash: ${{ hashFiles('Project.toml', 'docs/Project.toml', 'docs/Manifest.toml') }}
