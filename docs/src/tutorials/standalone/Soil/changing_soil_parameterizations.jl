@@ -9,12 +9,13 @@
 # to the `ConstantTwoBandSoilAlbedo` parameterization.
 # In both cases, the soil albedo is defined in two bands (PAR and NIR), and can spatially vary or be set to scalar.
 # In the more complex `CLMTwoBandSoilAlbedo` scheme, the soil albedo varies temporally due to a dependence
-# on soil water content at the surface, via the effective saturation S(θ\_sfc): α = α\_wet*S + α\_dry*(1-S)
+# on the volumetric water content at the surface, θ\_sfc:
+# α = min(α\_wet + max(a - b θ\_sfc, 0), α\_dry), with parameters a and b.
 # In contrast, the `ConstantTwoBandSoilAlbedo` parameterization does not vary with soil water content (or with time).
 # The `ConstantTwoBandSoilAlbedo` parameterization is useful for cases where the soil albedo is
 # known to be constant over time, such as in some idealized simulations or when using a fixed albedo value.
 
-# CLM reference: [LawrenceChase2007](@citet)
+# Reference for the wet and dry albedos: [LawrenceChase2007](@citet)
 
 # First we import the necessary Julia packages:
 import ClimaParams as CP

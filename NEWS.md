@@ -2,6 +2,15 @@ ClimaLand.jl Release Notes
 ========================
 main
 ----
+- [#2035](https://github.com/CliMA/ClimaLand.jl/pull/2035)
+  ![][badge-💥breaking] ![][badge-🔥behavioralΔ] Updated
+  `CLMTwoBandSoilAlbedo` to use the CLM dependence of albedo on surface water
+  content, `α = min(α_wet + max(0.11 - 0.40 θ, 0), α_dry)`, where `θ` includes
+  ice as its liquid water equivalent. Changed `albedo_from_moisture` to take `θ`
+  instead of effective saturation, changed `update_albedo!` to take `Y` before
+  `p`, added `soil_albedo_moisture_intercept` and `soil_albedo_moisture_slope`,
+  and replaced `CLMTwoBandSoilAlbedo{FT}(; ...)` with
+  `CLMTwoBandSoilAlbedo(toml_dict; ...)`.
 - ![][badge-💥breaking] ![][badge-🔥behavioralΔ] `WuWuSnowCoverFractionModel` now
   increases the snow depth scale with subgrid topographic relief,
   `z_eff = z0 * (1 + (σ_topo / σ0)^2)`, which lowers the snow cover fraction in

@@ -110,7 +110,8 @@ for FT in (Float32, Float64)
             PAR_albedo_dry = fill(FT(0.2), domain.space.surface)
             NIR_albedo_wet = fill(FT(0.3), domain.space.surface)
             PAR_albedo_wet = fill(FT(0.1), domain.space.surface)
-            albedo = ClimaLand.Soil.CLMTwoBandSoilAlbedo{FT}(;
+            albedo = ClimaLand.Soil.CLMTwoBandSoilAlbedo(
+                toml_dict;
                 NIR_albedo_dry,
                 NIR_albedo_wet,
                 PAR_albedo_dry,

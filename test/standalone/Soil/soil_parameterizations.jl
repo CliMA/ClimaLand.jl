@@ -508,3 +508,116 @@ end
     @test w ≈ 0.25 rtol = 1e-6
     @test β(0.01f0, 0.02f0, 0.01f0, 0.03, 0.5f0, true) isa Float64
 end
+
+@testset "Moisture-dependent soil albedo, FT = $FT" for FT in (Float32, Float64)
+    toml_dict = LP.create_toml_dict(FT)
+    intercept = toml_dict["soil_albedo_moisture_intercept"]
+    slope = toml_dict["soil_albedo_moisture_slope"]
+    # Negative, dry limits (α_dry - α_wet = 0.11 and 0.12), interior, wet limit
+    for (θ, dry, wet, expected) in (
+        (-0.1, 0.20, 0.09, 0.20),
+        (0, 0.20, 0.09, 0.20),
+        (0, 0.48, 0.36, 0.47),
+        (0.1, 0.20, 0.09, 0.16),
+        (0.275, 0.20, 0.09, 0.09),
+        (0.3, 0.20, 0.09, 0.09),
+    )
+        α = @inferred Soil.albedo_from_moisture(
+            FT(θ),
+            FT(dry),
+            FT(wet),
+            intercept,
+            slope,
+        )
+        @test α isa FT
+        @test α ≈ FT(expected)
+    end
+    @test isnan(
+        Soil.albedo_from_moisture(
+            FT(NaN),
+            FT(0.20),
+            FT(0.09),
+            intercept,
+            slope,
+        ),
+    )
+
+    earth_param_set = LP.LandParameters(toml_dict)
+    ρ_l = FT(LP.ρ_cloud_liq(earth_param_set))
+    ρ_i = FT(LP.ρ_cloud_ice(earth_param_set))
+    params = (; ν = FT(0.4), earth_param_set)
+    albedo = CLMTwoBandSoilAlbedo(
+        toml_dict;
+        PAR_albedo_dry = FT(0.20),
+        NIR_albedo_dry = FT(0.40),
+        PAR_albedo_wet = FT(0.09),
+        NIR_albedo_wet = FT(0.29),
+        albedo_calc_top_thickness = FT(0.02),
+    )
+    bc = Soil.AtmosDrivenFluxBC(
+        ClimaLand.CoupledAtmosphere{FT, FT}(FT(10), FT(1)),
+        ClimaLand.CoupledRadiativeFluxes{FT}(),
+        Soil.Runoff.SurfaceRunoff(),
+    )
+    # Averaging depth contains 0 centers, exact boundary center, and 2 centers
+    for (Δz, n_top) in ((FT(0.1), 1), (FT(0.04), 1), (FT(0.01), 2))
+        domain =
+            ClimaLand.Domains.Column(; zlim = (-10 * Δz, FT(0)), nelements = 10)
+        (; surface, subsurface) = domain.space
+        Y = (; soil = (; θ_i = zeros(subsurface)))
+        p = (;
+            soil = (;
+                θ_l = zeros(subsurface),
+                sfc_scratch = zeros(surface),
+                sub_sfc_scratch = zeros(subsurface),
+                PAR_albedo = zeros(surface),
+                NIR_albedo = zeros(surface),
+            ),
+        )
+        function albedos(θ_l, θ_i)
+            p.soil.θ_l .= θ_l
+            Y.soil.θ_i .= θ_i
+            Soil.update_albedo!(bc, albedo, Y, p, domain, params)
+            return map(
+                α -> Array(parent(α))[1],
+                (p.soil.PAR_albedo, p.soil.NIR_albedo),
+            )
+        end
+        # Freezing at constant water mass leaves the albedo unchanged
+        θ = FT(0.1)
+        @test all(albedos(θ, FT(0)) .≈ (FT(0.16), FT(0.36)))
+        @test all(albedos(FT(0), θ * ρ_l / ρ_i) .≈ (FT(0.16), FT(0.36)))
+        # Negative water content clamps to zero; pure ice scales by ρ_i / ρ_l
+        @test all(albedos(FT(-0.05), FT(0)) .≈ (FT(0.20), FT(0.40)))
+        θ_ice_only = FT(0.2)
+        @test albedos(FT(0), θ_ice_only)[1] ≈ Soil.albedo_from_moisture(
+            θ_ice_only * ρ_i / ρ_l,
+            FT(0.20),
+            FT(0.09),
+            intercept,
+            slope,
+        )
+
+        # Water content is limited by porosity in each layer before averaging
+        z_top = -Δz
+        θ_top = FT(0.8)
+        θ_l = @. ifelse(domain.fields.z > z_top, θ_top, zero(FT))
+        α = Soil.albedo_from_moisture(
+            params.ν / n_top,
+            FT(0.20),
+            FT(0.09),
+            intercept,
+            slope,
+        )
+        @test albedos(θ_l, FT(0))[1] ≈ α
+
+        # A call without `Y` must not reach the no-op fallback
+        @test_throws ArgumentError Soil.update_albedo!(
+            bc,
+            albedo,
+            p,
+            domain,
+            params,
+        )
+    end
+end
