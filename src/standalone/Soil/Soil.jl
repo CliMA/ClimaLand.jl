@@ -204,7 +204,12 @@ using .Biogeochemistry
 """
     EnergyHydrology{FT}(domain, forcing, toml_dict::CP.ParamDict;
                          prognostic_land_components = (:soil),
-                         albedo = CLMTwoBandSoilAlbedo{FT}(; clm_soil_albedo_parameters(domain.space.surface)...),
+                         albedo = CLMTwoBandSoilAlbedo(
+                             toml_dict;
+                             clm_soil_albedo_parameters(
+                                 domain.space.surface,
+                             )...,
+                         ),
                          runoff::Runoff.AbstractRunoffModel = Runoff.TOPMODELRunoff(toml_dict,
                                                                 f_max = topmodel_fmax(domain.space.surface, FT),
                                                             ),
@@ -266,7 +271,8 @@ function EnergyHydrology{FT}(
     forcing,
     toml_dict::CP.ParamDict;
     prognostic_land_components = (:soil,),
-    albedo::AbstractSoilAlbedoParameterization = CLMTwoBandSoilAlbedo{FT}(;
+    albedo::AbstractSoilAlbedoParameterization = CLMTwoBandSoilAlbedo(
+        toml_dict;
         clm_soil_albedo_parameters(domain.space.surface)...,
     ),
     runoff::Runoff.AbstractRunoffModel = Runoff.TOPMODELRunoff(

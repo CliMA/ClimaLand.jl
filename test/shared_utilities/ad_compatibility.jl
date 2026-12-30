@@ -51,6 +51,17 @@ function check_ad(f, inputs::NamedTuple)
     end
 end
 
+@testset "Soil albedo, FT = $FT" for FT in (Float32, Float64)
+    inputs = (;
+        θ_sfc = FT(0.1),
+        albedo_dry = FT(0.20),
+        albedo_wet = FT(0.09),
+        intercept = FT(0.11),
+        slope = FT(0.40),
+    )
+    check_ad(x -> (; albedo = Soil.albedo_from_moisture(x...)), inputs)
+end
+
 @testset "Soil skin-temperature solve, FT = $FT" for FT in (Float32, Float64)
     earth_param_set = LP.LandParameters(LP.create_toml_dict(FT))
     z_0m = FT(0.001)

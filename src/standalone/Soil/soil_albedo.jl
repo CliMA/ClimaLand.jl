@@ -30,7 +30,14 @@ end
 
 
 """
-    update_albedo!(bc::AtmosDrivenFluxBC, albedo::ConstantTwoBandSoilAlbedo, p, soil_domain, model_parameters)
+    update_albedo!(
+        bc::AtmosDrivenFluxBC,
+        albedo::ConstantTwoBandSoilAlbedo,
+        Y,
+        p,
+        soil_domain,
+        model_parameters,
+    )
 
 Updates PAR and NIR albedo using the temporally-constant parameters 
 provided in `albedo`; these values may be spatially varying.
@@ -42,6 +49,7 @@ can be optimized in the future.
 function update_albedo!(
     bc::AtmosDrivenFluxBC,
     albedo::ConstantTwoBandSoilAlbedo,
+    Y,
     p,
     soil_domain,
     model_parameters,
@@ -51,101 +59,175 @@ function update_albedo!(
 end
 
 """
-     CLMTwoBandSoilAlbedo{
+    CLMTwoBandSoilAlbedo{
         FT <: AbstractFloat,
         SF <: Union{FT, ClimaCore.Fields.Field},
     } <: AbstractSoilAlbedoParameterization
 
 A parameterization for soil albedo: the soil albedo is
 defined in two bands (PAR and NIR), and can spatially vary or
-be set to scalar. However, it varies temporally due to a
-dependence on soil water content at the surface,
-via the effective saturation S(θ\\_sfc):
-α = α\\_wet*S + α\\_dry*(1-S)
+be set to scalar. In each band, it decreases from a dry to a wet value
+as the surface moisture increases; see [`albedo_from_moisture`](@ref).
 
-We use a value for θ\\_sfc averaged over the depth `albedo_calc_top_thickness`.
-If the model resolution is such that the first layer is thicker than this depth,
-the value from the first layer is used.
+The surface moisture is the average over the depth `albedo_calc_top_thickness`
+of the liquid-water-equivalent (LWE) volumetric water content
+```math
+\\theta = \\mathrm{clamp}(\\theta_l + (\\rho_i / \\rho_l) \\theta_i, 0, \\nu),
+```
+where ``\\theta_l`` and ``\\theta_i`` are volumetric liquid and ice contents
+[m³/m³], ``\\rho_l`` and ``\\rho_i`` are their densities [kg/m³], and ``\\nu``
+is the porosity [m³/m³]. Freezing or melting pore water at fixed total water
+mass leaves ``\\theta`` and the albedo unchanged; ice enters as equivalent
+liquid mass rather than liquid-plus-ice volume or separate ice optics, so it
+follows the same darkening curve as liquid water. The average includes layers
+centered within this depth, and always the top layer.
 
-CLM reference: Lawrence, P.J., and Chase, T.N. 2007. Representing a MODIS consistent land surface in the Community Land Model
-(CLM 3.0). J. Geophys. Res. 112:G01023. DOI:10.1029/2006JG000168.
+Default dry and wet albedos come from the CLM 3.0 soil color map
+[LawrenceChase2007](@cite).
+
+# Fields
+- `PAR_albedo_dry`: Dry-soil PAR albedo [-].
+- `NIR_albedo_dry`: Dry-soil NIR albedo [-].
+- `PAR_albedo_wet`: Wet-soil PAR albedo [-].
+- `NIR_albedo_wet`: Wet-soil NIR albedo [-].
+- `albedo_calc_top_thickness`: Averaging depth below the surface [m]; defaults
+  to `0.02`.
+- `moisture_intercept`: Maximum albedo increase above wet value at zero water
+  content [-]; defaults to `toml_dict["soil_albedo_moisture_intercept"]`.
+- `moisture_slope`: Albedo decrease per unit volumetric water content [-];
+  defaults to `toml_dict["soil_albedo_moisture_slope"]`.
+
+# Examples
+```julia
+using ClimaLand
+import ClimaLand.Parameters as LP
+
+toml_dict = LP.create_toml_dict(Float64)
+albedo = ClimaLand.Soil.CLMTwoBandSoilAlbedo(
+    toml_dict;
+    PAR_albedo_dry = 0.20,
+    NIR_albedo_dry = 0.40,
+    PAR_albedo_wet = 0.09,
+    NIR_albedo_wet = 0.29,
+)
+```
 """
 struct CLMTwoBandSoilAlbedo{
     FT <: AbstractFloat,
     SF <: Union{FT, ClimaCore.Fields.Field},
 } <: AbstractSoilAlbedoParameterization
-    "Soil PAR Albedo dry"
     PAR_albedo_dry::SF
-    "Soil NIR Albedo dry"
     NIR_albedo_dry::SF
-    "Soil PAR Albedo wet"
     PAR_albedo_wet::SF
-    "Soil NIR Albedo wet"
     NIR_albedo_wet::SF
-    "Thickness of top of soil used in albedo calculations (m)"
     albedo_calc_top_thickness::FT
+    moisture_intercept::FT
+    moisture_slope::FT
 end
 
-function CLMTwoBandSoilAlbedo{FT}(;
+"""
+    CLMTwoBandSoilAlbedo(
+        toml_dict::CP.ParamDict;
+        PAR_albedo_dry,
+        NIR_albedo_dry,
+        PAR_albedo_wet,
+        NIR_albedo_wet,
+        albedo_calc_top_thickness = 0.02,
+        moisture_intercept = toml_dict["soil_albedo_moisture_intercept"],
+        moisture_slope = toml_dict["soil_albedo_moisture_slope"],
+    )
+
+Create a [`CLMTwoBandSoilAlbedo`](@ref) using parameters from `toml_dict`.
+Keyword arguments match the struct fields and default to the values listed
+there.
+"""
+function CLMTwoBandSoilAlbedo(
+    toml_dict::CP.ParamDict;
     PAR_albedo_dry,
     NIR_albedo_dry,
     PAR_albedo_wet,
     NIR_albedo_wet,
-    albedo_calc_top_thickness = FT(0.02),
-) where {FT}
+    albedo_calc_top_thickness = CP.float_type(toml_dict)(0.02),
+    moisture_intercept = toml_dict["soil_albedo_moisture_intercept"],
+    moisture_slope = toml_dict["soil_albedo_moisture_slope"],
+)
+    FT = CP.float_type(toml_dict)
     return CLMTwoBandSoilAlbedo{FT, typeof(PAR_albedo_dry)}(
         PAR_albedo_dry,
         NIR_albedo_dry,
         PAR_albedo_wet,
         NIR_albedo_wet,
         albedo_calc_top_thickness,
+        moisture_intercept,
+        moisture_slope,
     )
 end
 
 
 """
-    albedo_from_moisture(S_sfc::FT, θ_int::FT, albedo_wet::FT)
+    albedo_from_moisture(θ_sfc, albedo_dry, albedo_wet, intercept, slope)
 
-Calculates pointwise albedo for any band as a function of soil surface moisture given
-the dry and wet albedo values for that band using the CLM parameterization.
+Compute the soil albedo [-] in one band from the surface volumetric water
+content `θ_sfc`, dry and wet albedos, `intercept` ``a``, and `slope` ``b``:
+```math
+\\alpha = \\min[
+    \\alpha_{\\mathrm{wet}} + \\max(a - b \\theta_{\\mathrm{sfc}}, 0),
+    \\alpha_{\\mathrm{dry}}
+],
+```
+following the Community Land Model (`SurfaceAlbedoMod.F90` in
+<https://github.com/ESCOMP/CTSM>), where ``a = 0.11`` and ``b = 0.40``. For
+``\\theta_{\\mathrm{sfc}} \\ge 0``, ``a \\ge 0``, ``b > 0``, and
+``\\alpha_{\\mathrm{wet}} \\le \\alpha_{\\mathrm{dry}}``, the albedo equals
+``\\alpha_{\\mathrm{wet}}`` when ``\\theta_{\\mathrm{sfc}} \\ge a / b`` and
+exceeds ``\\alpha_{\\mathrm{wet}}`` by at most ``a``, capped at
+``\\alpha_{\\mathrm{dry}}``.
 
-CLM reference: Lawrence, P.J., and Chase, T.N. 2007. Representing a MODIS consistent land surface in the Community Land Model
-(CLM 3.0). J. Geophys. Res. 112:G01023. DOI:10.1029/2006JG000168.
+# Arguments
+- `θ_sfc`: Surface volumetric water content [m³/m³].
+- `albedo_dry`: Dry-soil albedo for the band [-].
+- `albedo_wet`: Wet-soil albedo for the band [-].
+- `intercept`: Maximum increase above `albedo_wet` at
+  ``\\theta_{\\mathrm{sfc}} = 0`` [-].
+- `slope`: Albedo decrease per unit volumetric water content [-].
+
+See also [`CLMTwoBandSoilAlbedo`](@ref) and [`update_albedo!`](@ref).
 """
-function albedo_from_moisture(
-    S_sfc::FT,
-    albedo_dry::FT,
-    albedo_wet::FT,
-) where {FT}
-    return (1 - S_sfc) * albedo_dry + S_sfc * albedo_wet
+@inline function albedo_from_moisture(
+    θ_sfc,
+    albedo_dry,
+    albedo_wet,
+    intercept,
+    slope,
+)
+    Δalbedo = max(intercept - slope * θ_sfc, zero(θ_sfc))
+    return min(albedo_wet + Δalbedo, albedo_dry)
 end
 
-
 """
-    update_albedo!(bc::AtmosDrivenFluxBC, albedo::CLMTwoBandSoilAlbedo, p, soil_domain, model_parameters)
+    update_albedo!(
+        bc::AtmosDrivenFluxBC,
+        albedo::CLMTwoBandSoilAlbedo,
+        Y,
+        p,
+        soil_domain,
+        model_parameters,
+    )
 
-Calculates and updates PAR and NIR albedo as a function of volumetric soil water content at
-the top of the soil. If the soil layers are larger than the specified `albedo_calc_top_thickness`,
-the water content of the top layer is used in the calclulation. For the PAR and NIR bands,
+Update `p.soil.PAR_albedo` and `p.soil.NIR_albedo` in place from the
+near-surface liquid-water-equivalent water content; see
+[`CLMTwoBandSoilAlbedo`](@ref).
 
-α\\_band = α\\_{band,dry} * (1 - S\\_e) +  α\\_{band,wet} * (S\\_e)
+Reads `Y.soil.θ_i`, `p.soil.θ_l`, `model_parameters.ν`,
+`model_parameters.earth_param_set`, and `soil_domain.fields.{z, z_sfc, Δz_top}`.
+Overwrites `p.soil.sfc_scratch` and `p.soil.sub_sfc_scratch`.
 
-where S\\_e is the relative soil wetness above some depth, `albedo_calc_top_thickness`. This
-is a modified version of Equation (1) of:
-
-Braghiere, R. K., Wang, Y., Gagné-Landmann, A., Brodrick, P. G., Bloom, A. A., Norton,
-A. J., et al. (2023). The importance of hyperspectral soil albedo information for improving
-Earth system model projections. AGU Advances, 4, e2023AV000910. https://doi.org/10.1029/2023AV000910
-
-where effective saturation is used in place of volumetric soil water content. The dry and wet
-albedo values come from a global soil color map and soil color to albedo map from CLM.
-
-CLM reference: Lawrence, P.J., and Chase, T.N. 2007. Representing a MODIS consistent land surface in the Community Land Model
-(CLM 3.0). J. Geophys. Res. 112:G01023. DOI:10.1029/2006JG000168.
+See also [`albedo_from_moisture`](@ref).
 """
 function update_albedo!(
     bc::AtmosDrivenFluxBC,
     albedo::CLMTwoBandSoilAlbedo,
+    Y,
     p,
     soil_domain,
     model_parameters,
@@ -156,45 +238,65 @@ function update_albedo!(
         PAR_albedo_wet,
         NIR_albedo_wet,
         albedo_calc_top_thickness,
+        moisture_intercept,
+        moisture_slope,
     ) = albedo
-    FT = eltype(soil_domain.fields.Δz_top)
-    # checks if there is at least 1 layer centered within the top soil depth
-    if soil_domain.fields.Δz_min < albedo_calc_top_thickness
-        # We compute ∫H_θ_dz / N, where N =∫H_dz
-        # is a normalization,
-        # and then compute θ_sfc = ∫[(H θ)/N]dz.
-        # N is integral of 1 from (surface-albedo_calc_top_thickness) to surface
-        N = p.soil.sfc_scratch
-        # zero all centers lower than boundary, set everything above to one
-        @. p.soil.sub_sfc_scratch = ClimaLand.heaviside(
-            albedo_calc_top_thickness + sqrt(eps(FT)),
-            soil_domain.fields.z_sfc - soil_domain.fields.z,
-        )
-        ClimaCore.Operators.column_integral_definite!(N, p.soil.sub_sfc_scratch)
-        # zeros all effective saturation at levels centered lower than boundary
-        @. p.soil.sub_sfc_scratch =
-            ClimaLand.heaviside(
-                albedo_calc_top_thickness + sqrt(eps(FT)),
-                soil_domain.fields.z_sfc - soil_domain.fields.z,
-            ) * p.soil.θ_l / N
-        # Now use scratch space to compute normed integral
-        θ_sfc = p.soil.sfc_scratch
-        ClimaCore.Operators.column_integral_definite!(
-            θ_sfc,
-            p.soil.sub_sfc_scratch,
-        )
-    else
-        # in the case where no layer is centered above boundary, use the values of the top layer
-        θ_sfc = ClimaLand.Domains.top_center_to_surface(p.soil.θ_l)
-    end
-    ν_sfc = ClimaLand.Domains.top_center_to_surface(model_parameters.ν)
-    θ_r_sfc = ClimaLand.Domains.top_center_to_surface(model_parameters.θ_r)
-    S_sfc = @. lazy(effective_saturation(ν_sfc, θ_sfc, θ_r_sfc))
-    @. p.soil.PAR_albedo =
-        albedo_from_moisture(S_sfc, PAR_albedo_dry, PAR_albedo_wet)
-    @. p.soil.NIR_albedo =
-        albedo_from_moisture(S_sfc, NIR_albedo_dry, NIR_albedo_wet)
+    (; ν, earth_param_set) = model_parameters
+    (; z, z_sfc, Δz_top) = soil_domain.fields
+    FT = eltype(z)
+    _ρ_l = FT(LP.ρ_cloud_liq(earth_param_set))
+    _ρ_i = FT(LP.ρ_cloud_ice(earth_param_set))
+
+    # Mask of layers centered within max(albedo_calc_top_thickness, Δz_top),
+    # where Δz_top is the top-center depth. ClimaLand.heaviside(x, a) is 1 only
+    # for x - a > eps(FT), so a sqrt(eps(FT)) margin (not eps(FT)) is needed to
+    # include boundary-centered layers and prevent top_thickness == 0.
+    in_top = @. lazy(
+        ClimaLand.heaviside(
+            max(albedo_calc_top_thickness, Δz_top) + sqrt(eps(FT)),
+            z_sfc - z,
+        ),
+    )
+    top_thickness = p.soil.sfc_scratch
+    @. p.soil.sub_sfc_scratch = in_top
+    ClimaCore.Operators.column_integral_definite!(
+        top_thickness,
+        p.soil.sub_sfc_scratch,
+    )
+    @. p.soil.sub_sfc_scratch =
+        in_top * clamp(p.soil.θ_l + _ρ_i / _ρ_l * Y.soil.θ_i, zero(FT), ν) /
+        top_thickness
+    θ_sfc = p.soil.sfc_scratch
+    ClimaCore.Operators.column_integral_definite!(θ_sfc, p.soil.sub_sfc_scratch)
+
+    @. p.soil.PAR_albedo = albedo_from_moisture(
+        θ_sfc,
+        PAR_albedo_dry,
+        PAR_albedo_wet,
+        moisture_intercept,
+        moisture_slope,
+    )
+    @. p.soil.NIR_albedo = albedo_from_moisture(
+        θ_sfc,
+        NIR_albedo_dry,
+        NIR_albedo_wet,
+        moisture_intercept,
+        moisture_slope,
+    )
 end
+
+# Without this method, an albedo type that lacks its own would fall through to
+# the no-op below and leave the albedo unset.
+update_albedo!(
+    bc::AtmosDrivenFluxBC,
+    albedo::AbstractSoilAlbedoParameterization,
+    _...,
+) = throw(
+    ArgumentError(
+        "No method `update_albedo!(bc, albedo, Y, p, soil_domain, " *
+        "model_parameters)` for an albedo of type $(nameof(typeof(albedo)))",
+    ),
+)
 
 """
     update_albedo!(bc::AbstractEnergyHydrologyBC, _...)

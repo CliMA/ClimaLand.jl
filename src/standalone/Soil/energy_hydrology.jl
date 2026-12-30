@@ -736,6 +736,7 @@ function ClimaLand.make_update_aux(model::EnergyHydrology)
         update_albedo!(
             model.boundary_conditions.top,
             albedo,
+            Y,
             p,
             model.domain,
             model.parameters,

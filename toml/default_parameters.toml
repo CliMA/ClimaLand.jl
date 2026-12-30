@@ -1131,6 +1131,18 @@ type = "float"
 description = "Scalar multiplying soil critical moisture for evaporation"
 tag = "EnergyHydrologyParameters"
 
+["soil_albedo_moisture_intercept"]
+value = 0.11
+type = "float"
+description = "Largest increase of the soil albedo above its wet value, at zero water content (unitless). Source: SurfaceAlbedoMod.F90 in CTSM."
+tag = "CLMTwoBandSoilAlbedo"
+
+["soil_albedo_moisture_slope"]
+value = 0.40
+type = "float"
+description = "Decrease of the soil albedo per unit volumetric water content (unitless). Source: SurfaceAlbedoMod.F90 in CTSM."
+tag = "CLMTwoBandSoilAlbedo"
+
 # Slab Lake Model
 ["slab_lake_depth"]
 value = 10
