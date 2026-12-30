@@ -529,13 +529,13 @@ tag = "SturmSnowConductivityModel"
 ["gamma"]
 value = 0.08
 type = "float"
-description = "Free parameter controlling the snow cover scaling change with resolution (1/degrees)"
+description = "Decrease in β_scf per degree of grid spacing (1/degree)"
 tag = "WuWuSnowCoverFractionModel"
 
 ["beta_0"]
 value = 1.77
 type = "float"
-description = "he value of β_scf at 1.5∘ horizontal resolution (unitless)"
+description = "Unclamped β_scf at 1.5° grid spacing (unitless)"
 tag = "WuWuSnowCoverFractionModel"
 
 ["beta_min"]
@@ -548,6 +548,12 @@ tag = "WuWuSnowCoverFractionModel"
 value = 0.106
 type = "float"
 description = "The value used to normalize snow depth when computing snow cover fraction (m)"
+tag = "WuWuSnowCoverFractionModel"
+
+["snow_cover_fraction_topo_scale"]
+value = 300.0
+type = "float"
+description = "Subgrid standard deviation of land elevation at which the snow depth scale z0 doubles (m); calibrated against ESA Snow_cci v4.0"
 tag = "WuWuSnowCoverFractionModel"
 
 # NeuralDepthModel Parameters

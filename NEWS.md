@@ -2,6 +2,17 @@ ClimaLand.jl Release Notes
 ========================
 main
 ----
+- ![][badge-💥breaking] ![][badge-🔥behavioralΔ] `WuWuSnowCoverFractionModel` now
+  increases the snow depth scale with subgrid topographic relief,
+  `z_eff = z0 * (1 + (σ_topo / σ0)^2)`, which lowers the snow cover fraction in
+  rugged terrain. The new parameter `snow_cover_fraction_topo_scale` sets
+  `σ0 = 300` m. By default, `SnowModel` computes `σ_topo` from the
+  `land_topography_statistics` artifact on geographic grids and uses
+  `σ_topo = 0` on `Point`, `Column`, and Cartesian domains. Passing
+  `scf = WuWuSnowCoverFractionModel(toml_dict, domain; σ_topo = 0)` to
+  `SnowModel` recovers the previous behavior. The type has a second parameter,
+  so scalar instances are `WuWuSnowCoverFractionModel{FT, FT}`.
+  PR [#2036](https://github.com/CliMA/ClimaLand.jl/pull/2036)
 
 v1.17.4
 ----

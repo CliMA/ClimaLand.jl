@@ -240,6 +240,14 @@ lazy = true
     sha256 = "eca66c0701d1c2b9e271742314915ffbf4a0fae92709df611c323f38e019966e"
     url = "https://caltech.box.com/shared/static/4asrxcgl6xsgenfcug9p0wkkyhtqilgk.gz"
 
+[land_topography_statistics]
+git-tree-sha1 = "55f3d3101b21e7392d7e3bf1a7b1924b2d1e6c75"
+lazy = true
+
+    [[land_topography_statistics.download]]
+    sha256 = "e5d9b35af9dbd2a2ff7737995f77fef6cffa0754fff94732649647d4124501b2"
+    url = "https://caltech.box.com/shared/static/pr8zr9xro2h0c2gbw223ize9o3wxzwrq.gz"
+
 [bedrock_depth_30arcseconds]
 git-tree-sha1 = "cf5d2f9c2e04f930cd30c6ea1a063078113e2a22"
 

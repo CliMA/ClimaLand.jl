@@ -8,6 +8,7 @@ export specific_heat_capacity,
     energy_from_q_l_and_swe,
     energy_from_T_and_swe,
     update_snow_cover_fraction!,
+    wuwu_snow_cover_fraction,
     phase_change_flux,
     update_snow_albedo!,
     spectral_albedo_contrast,
@@ -118,12 +119,33 @@ function update_snow_albedo!(
 end
 
 """
-    update_snow_cover_fraction!(x::FT; z0 = FT(1e-1), β_scf = FT(2))::FT where {FT}
+    wuwu_snow_cover_fraction(z, z_eff, β_scf)
 
-Returns the snow cover fraction from ground-area snow depth `z`, from
-Wu, Tongwen, and Guoxiong Wu. "An empirical formula to compute
-snow cover fraction in GCMs." Advances in Atmospheric Sciences
-21 (2004): 529-535.
+Compute the snow cover fraction [-] of [`WuWuSnowCoverFractionModel`](@ref) from
+the ground-area snow depth `z` [m], the effective depth scale `z_eff > 0` [m],
+and the scaling coefficient `β_scf > 0` [-].
+
+Negative `z` is treated as 0.
+"""
+@inline function wuwu_snow_cover_fraction(z, z_eff, β_scf)
+    r = max(z, zero(z)) / z_eff
+    scf = β_scf * r / (r + one(r))
+    return min(scf, one(scf))
+end
+
+"""
+    update_snow_cover_fraction!(
+        p,
+        m::WuWuSnowCoverFractionModel,
+        Y,
+        t,
+        earth_param_set,
+        prognostic_land_components,
+    )
+
+Update `p.snow.snow_cover_fraction` in place from the ground-area snow depth
+`p.snow.z_snow` using [`wuwu_snow_cover_fraction`](@ref), and then limit it with
+[`maximum_snow_cover_fraction!`](@ref).
 """
 function update_snow_cover_fraction!(
     p,
@@ -134,8 +156,10 @@ function update_snow_cover_fraction!(
     prognostic_land_components,
 )
     scf = p.snow.snow_cover_fraction
-    z = p.snow.z_snow #ground-area snow depth in this case
-    @. scf = min(m.β_scf * (z / m.z0) / (z / m.z0 + 1), 1)
+    z = p.snow.z_snow
+    z_eff = m.z_eff
+    β_scf = m.β_scf
+    @. scf = wuwu_snow_cover_fraction(z, z_eff, β_scf)
     maximum_snow_cover_fraction!(p, Val(prognostic_land_components))
 end
 
