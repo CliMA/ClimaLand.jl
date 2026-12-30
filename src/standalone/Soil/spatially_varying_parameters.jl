@@ -1,79 +1,143 @@
 using ClimaComms
 using ClimaCore
 using Interpolations
-import ClimaUtilities.Regridders: InterpolationsRegridder
+import NCDatasets
+import ClimaUtilities.Regridders
 import ClimaUtilities.SpaceVaryingInputs: SpaceVaryingInput
 import ClimaUtilities.ClimaArtifacts: @clima_artifact
+
 using ClimaLand
 import ClimaLand: Artifacts
 
 masked_to_value(field, mask, value) = mask == 1.0 ? field : eltype(field)(value)
 
 """
-    clm_soil_albedo_parameters(
-        surface_space,
-        regridder_type = :InterpolationsRegridder,
-        extrapolation_bc = (
-            Interpolations.Periodic(),
-            Interpolations.Flat(),
-            Interpolations.Flat(),
-        ),
-        interpolation_method = Interpolations.Constant(),
-        lowres=false,
-    )
+    _soil_albedo_land_mask(soil_path, names, imerg_path)
 
-Reads spatially varying albedo parameters for the soil model, from NetCDF files
-of CLM data for the PAR and NIR albedo of wet and dry soil.
+Select CLM pixels with less than 50% water by area in IMERG and finite
+albedos in all maps in `names` for [`clm_soil_albedo_parameters`](@ref).
+"""
+function _soil_albedo_land_mask(soil_path, names, imerg_path)
+    # IMERG repeats its periodic neighbors at both ends of the longitude axis.
+    water_percent, imerg_lon, imerg_lat = NCDatasets.NCDataset(imerg_path) do ds
+        ds["landseamask"][2:(end - 1), :], ds["lon"][2:(end - 1)], ds["lat"][:]
+    end
+    return NCDatasets.NCDataset(soil_path) do ds
+        soil_axes = (ds["lon"][:], ds["lat"][:])
+        regridder = Regridders.AreaWeightedRegridder(soil_axes)
+        water_on_soil_grid =
+            Regridders.regrid(regridder, water_percent, (imerg_lon, imerg_lat))
+        is_land = water_on_soil_grid .< 50
+        for name in names
+            is_land .&= isfinite.(coalesce.(ds[name][:, :], NaN32))
+        end
+        return is_land
+    end
+end
 
-The NetCDF files are stored in ClimaArtifacts and more detail on their origin
-is provided there. The keyword arguments `regridder_type`, `extrapolation_bc`, and
-`interpolation_method`
-affect the regridding by (1) changing how we interpolate to ClimaCore points which
-are not in the data, and (2) changing how extrapolate to points beyond the range of the
-data, and (3) changed the spatial interpolation method.
-The keyword argument lowres is a flag that determines if the 0.9x1.25 or 0.125x0.125
-resolution CLM data artifact is used.
+"""
+    clm_soil_albedo_parameters(surface_space; lowres = false,
+                               extrapolation_bc = nothing,
+                               interpolation_method = nothing,
+                               regridder_type = ...) -> NamedTuple
 
-Since these parameters are read from discretized data sets,
-they carry an inherent land/sea mask. This land/sea mask may not match the
-underlying land sea mask of the simulation.
+Read the dry and wet soil albedos in the PAR and NIR bands from CLM.
+
+By default, each node averages only pixels with less than 50% water by
+area in IMERG and finite values in all four maps. This excludes ocean
+and lake fill values even where the model and source masks differ. Points
+and footprints with at most 0.01% valid land use the nearest valid pixel
+in four-neighbor grid steps.
+
+# Arguments
+- `surface_space`: A surface or point space with geographic coordinates.
+
+# Keyword Arguments
+- `lowres = false`: Use the 0.125° maps. Set to `true` for 0.9° × 1.25°.
+- `regridder_type`: Select the sampling method.
+  - `:AreaWeightedRegridder` (default) averages over land. Passing
+    interpolation options with this explicit choice raises `ArgumentError`.
+  - `:InterpolationsRegridder` (default with interpolation options) and
+    `nothing` (ClimaUtilities default) sample the unmasked maps.
+- `extrapolation_bc = nothing`: For interpolation, the default is periodic
+  longitude and flat latitude.
+- `interpolation_method = nothing`: For interpolation, the default is
+  `Interpolations.Constant()`.
+
+# Returns
+A `NamedTuple` of surface fields `PAR_albedo_wet`, `NIR_albedo_wet`,
+`PAR_albedo_dry`, and `NIR_albedo_dry` [-]. Area averaging sets inactive
+nodes to zero.
+
+# Examples
+```julia
+import ClimaLand
+site = ClimaLand.Domains.Point(; z_sfc = 0.0, longlat = (10.0, 23.0))
+albedos = ClimaLand.Soil.clm_soil_albedo_parameters(site.space.surface)
+```
+
+See also [`ClimaLand.Soil.CLMTwoBandSoilAlbedo`](@ref).
 """
 function clm_soil_albedo_parameters(
     surface_space;
-    regridder_type = :InterpolationsRegridder,
-    extrapolation_bc = (
-        Interpolations.Periodic(),
-        Interpolations.Flat(),
-        Interpolations.Flat(),
-    ),
-    interpolation_method = Interpolations.Constant(),
     lowres = false,
+    extrapolation_bc = nothing,
+    interpolation_method = nothing,
+    regridder_type = isnothing(extrapolation_bc) &&
+                     isnothing(interpolation_method) ? :AreaWeightedRegridder :
+                     :InterpolationsRegridder,
 )
     context = ClimaComms.context(surface_space)
-    PAR_albedo_dry, NIR_albedo_dry, PAR_albedo_wet, NIR_albedo_wet = map(
-        s -> SpaceVaryingInput(
-            joinpath(
-                Artifacts.clm_data_folder_path(; context, lowres),
-                "soil_properties_map.nc",
+    soil_path = joinpath(
+        Artifacts.clm_data_folder_path(; context, lowres),
+        "soil_properties_map.nc",
+    )
+    names = (:PAR_albedo_wet, :NIR_albedo_wet, :PAR_albedo_dry, :NIR_albedo_dry)
+    regridder_kwargs = if regridder_type === :AreaWeightedRegridder
+        isnothing(extrapolation_bc) && isnothing(interpolation_method) ||
+            throw(
+                ArgumentError(
+                    "Area averaging does not take interpolation options",
+                ),
+            )
+        imerg_path = Artifacts.imerg_landsea_mask_path(; context)
+        is_land = _soil_albedo_land_mask(soil_path, names, imerg_path)
+        # Float32 coordinate roundoff can give a coastal node a sliver of
+        # land. Below 0.01% coverage, the nearest land pixel sets the value.
+        (; weights = is_land, fallback = :nearest, min_coverage = 1e-4)
+    elseif regridder_type === :InterpolationsRegridder ||
+           isnothing(regridder_type)
+        global_bc = (
+            Interpolations.Periodic(),
+            Interpolations.Flat(),
+            Interpolations.Flat(),
+        )
+        (;
+            extrapolation_bc = something(extrapolation_bc, global_bc),
+            interpolation_method = something(
+                interpolation_method,
+                Interpolations.Constant(),
             ),
-            s,
+        )
+    else
+        isnothing(extrapolation_bc) && isnothing(interpolation_method) ||
+            throw(
+                ArgumentError(
+                    "Interpolation options require InterpolationsRegridder",
+                ),
+            )
+        (;)
+    end
+    fields = map(names) do name
+        SpaceVaryingInput(
+            soil_path,
+            String(name),
             surface_space;
             regridder_type,
-            regridder_kwargs = (; extrapolation_bc, interpolation_method),
-        ),
-        (
-            "PAR_albedo_dry",
-            "NIR_albedo_dry",
-            "PAR_albedo_wet",
-            "NIR_albedo_wet",
-        ),
-    )
-    return (;
-        PAR_albedo_wet = PAR_albedo_wet,
-        NIR_albedo_wet = NIR_albedo_wet,
-        PAR_albedo_dry = PAR_albedo_dry,
-        NIR_albedo_dry = NIR_albedo_dry,
-    )
+            regridder_kwargs,
+        )
+    end
+    return NamedTuple{names}(fields)
 end
 
 """

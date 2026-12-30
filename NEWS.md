@@ -14,6 +14,13 @@ main
   so scalar instances are `WuWuSnowCoverFractionModel{FT, FT}`.
   PR [#2036](https://github.com/CliMA/ClimaLand.jl/pull/2036)
 
+- [#2042](https://github.com/CliMA/ClimaLand.jl/pull/2042)
+  ![][badge-🔥behavioralΔ]
+  Changed the default CLM soil albedos to area-weighted averages over land.
+  The IMERG mask excludes fill values over the ocean and large lakes.
+  Passing `regridder_type = :InterpolationsRegridder` to
+  `Soil.clm_soil_albedo_parameters` selects unmasked interpolation.
+
 v1.17.4
 ----
 - Updated spun up initial conditions to include the effects of irrigation. PR [#2029](https://github.com/CliMA/ClimaLand.jl/pull/2029)
