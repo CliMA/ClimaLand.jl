@@ -643,101 +643,76 @@ for FT in (Float32, Float64)
     end
 end
 
-@testset "Topography weights include land fraction and tile area" begin
+@testset "Land-area-weighted topographic relief" begin
     mktempdir() do dir
         path = joinpath(dir, "tiles.nc")
-        land = ones(6, 3)
-        land[1, 1] = 0.5
+        land = zeros(6, 3)
+        elevation = zeros(6, 3)
+        variance = zeros(6, 3)
+        land[2, 1:2] .= (0.5, 1.0)
+        elevation[2, 1:2] .= (100.0, 0.0)
+        variance[2, 1:2] .= 9.0
         NCDatasets.NCDataset(path, "c") do ds
             lon = collect(-150.0:60.0:150.0)
             NCDatasets.defVar(ds, "lon", lon, ("lon",))
             NCDatasets.defVar(ds, "lat", [-60.0, 0.0, 60.0], ("lat",))
             dims = ("lon", "lat")
             NCDatasets.defVar(ds, "land_fraction", land, dims)
-            NCDatasets.defVar(ds, "mean_elevation", fill(20.0, 6, 3), dims)
-            NCDatasets.defVar(ds, "elevation_variance", fill(9.0, 6, 3), dims)
+            NCDatasets.defVar(ds, "mean_elevation", elevation, dims)
+            NCDatasets.defVar(ds, "elevation_variance", variance, dims)
         end
-        grid = Snow._topography_tiles(path)
-        # Each polar tile has half the area of an equatorial tile.
-        @test grid.weight[1, :] ≈ [0.25, 1.0, 0.5]
-        @test all(==(20.0), grid.mean)
-        @test all(==(9.0), grid.variance)
-        NCDatasets.NCDataset(path, "a") do ds
-            ds["lat"][:] = [60.0, 0.0, -60.0]
+        for FT in (Float32, Float64)
+            # The western cell covers two tiles. The polar tile has half the
+            # area and half the land fraction, so its normalized weight is 1/5.
+            radius = FT(6.378e6)
+            half_width = FT(deg2rad(60) * radius)
+            plane = ClimaLand.Domains.Plane(;
+                xlim = (half_width, half_width),
+                ylim = (half_width, half_width),
+                longlat = (FT(-60), FT(-30)),
+                radius_earth = radius,
+                nelements = (1, 2),
+            )
+            space = plane.space.surface
+            σ = Snow._subgrid_topographic_std(space, path)
+            @test axes(σ) === space
+            @test eltype(σ) === FT
+            lon = Array(parent(ClimaCore.Fields.coordinate_field(space).long))
+            relief = sqrt(FT(9 + (1 / 5) * (4 / 5) * 100^2))
+            values = Array(parent(σ))
+            @test all(≈(relief), values[lon .< -60])
+            @test all(iszero, values[lon .>= -60])
+
+            # A cap samples land where it reaches a land tile along the row's
+            # center latitude, including from nodes outside the tile. The cap
+            # near (90°W, 30°S) misses both rows and retains the enclosing
+            # tile's variance.
+            sphere = ClimaLand.Domains.SphericalSurface(; radius, nelements = 3)
+            space = sphere.space.surface
+            σ_cap = Snow._subgrid_topographic_std(space, path)
+            coords = ClimaCore.Fields.coordinate_field(space)
+            lon = Array(parent(coords.long))
+            lat = Array(parent(coords.lat))
+            on_land = @. (-120 < lon < -60) & (lat < 30)
+            dx = ClimaCore.Spaces.node_horizontal_length_scale(space)
+            cos_radius = 1 - (dx / radius)^2 / (2 * FT(π))
+            reaches_land = map(lon, lat) do λ, φ
+                any(Iterators.product(-120:0.1:-60, (-60, 0))) do (λ_row, φ_row)
+                    sind(φ) * sind(φ_row) +
+                    cosd(φ) * cosd(φ_row) * cosd(λ - λ_row) > cos_radius
+                end
+            end
+            @test any(reaches_land .& .!on_land)
+            @test any(on_land .& .!reaches_land)
+            has_relief = reaches_land .| on_land
+            cap_values = Array(parent(σ_cap))
+            @test all(≈(FT(3)), cap_values[has_relief])
+            @test all(iszero, cap_values[.!has_relief])
         end
-        @test_throws ErrorException Snow._topography_tiles(path)
     end
 end
 
-@testset "Subgrid topographic std LTV helpers" begin
-    # Synthetic 1-deg tiles (-179.5..179.5): unequal-weight dateline pair
-    nx, ny = 360, 180
-    tw = zeros(Float64, nx, ny)
-    tmu = zeros(Float64, nx, ny)
-    tvar = zeros(Float64, nx, ny)
-    tw[1, 90] = 1.0   # [-180, -179], center -179.5
-    tmu[1, 90] = 100.0
-    tw[360, 90] = 3.0 # [179, 180], center +179.5
-    tmu[360, 90] = 300.0
-    @test_throws DimensionMismatch Snow.TileGrid(tw, tmu, zeros(1, 1))
-    grid = Snow.TileGrid(tw, tmu, tvar)
-    footprint_std(footprint, tiles = grid) =
-        Snow._footprint_std(footprint, tiles)
-    # Full-overlap unequal-weight box centered at 180.0
-    mu_u = (1.0 * 100.0 + 3.0 * 300.0) / 4.0
-    sd_u = sqrt((1.0 * (100.0 - mu_u)^2 + 3.0 * (300.0 - mu_u)^2) / 4.0)
-    @test footprint_std(Snow.LatLonBox(180.0, -0.5, 1.0, 0.5)) ≈ sd_u rtol =
-        1e-12
-    # Off-center partial edges [-179.6, 179.8]: tile 1 fx=0.6, tile 360 fx=0.8
-    w1p, w2p = 0.6 * 1.0, 0.8 * 3.0
-    mup = (w1p * 100.0 + w2p * 300.0) / (w1p + w2p)
-    sdp = sqrt((w1p * (100.0 - mup)^2 + w2p * (300.0 - mup)^2) / (w1p + w2p))
-    @test footprint_std(Snow.LatLonBox(0.1, -0.5, 179.7, 0.5)) ≈ sdp rtol =
-        1e-12
-    # True split-wrap across 361 indices [-179.3, 180.3]:
-    # tile 1 receives 0.3 + 0.3 = 0.6 (w=0.6), tile 360 receives 1.0 (w=3.0)
-    w1s, w2s = 0.6 * 1.0, 1.0 * 3.0
-    mus = (w1s * 100.0 + w2s * 300.0) / (w1s + w2s)
-    sds = sqrt((w1s * (100.0 - mus)^2 + w2s * (300.0 - mus)^2) / (w1s + w2s))
-    @test footprint_std(Snow.LatLonBox(0.5, -0.5, 179.8, 0.5)) ≈ sds rtol =
-        1e-12
-    # Full-lon wrap centered at -0.51 covers both tiles exactly once
-    @test footprint_std(Snow.LatLonBox(-0.51, -0.5, 180.0, 0.5)) ≈ sd_u rtol =
-        1e-12
-    # Dateline cap at (180.0, -0.5) radius 2 deg includes pair, excludes 176.5
-    tw[357, 90] = 5.0
-    tmu[357, 90] = 900.0
-    @test footprint_std(Snow.SphericalCap(180.0, -0.5, 2.0)) ≈ sd_u rtol = 1e-12
-    tw[357, 90] = 0.0
-    # Empty box & empty cap return 0
-    @test footprint_std(Snow.LatLonBox(0.0, 0.0, 1.0, 0.5)) == 0.0
-    @test footprint_std(Snow.SphericalCap(0.0, 0.0, 2.0)) == 0.0
-    # Sub-tile box retains within-tile variance; full box/cap combine via LTV
-    tvar[1, 90] = 5625.0
-    tvar[360, 90] = 5625.0
-    @test footprint_std(Snow.LatLonBox(-179.5, -0.5, 0.1, 0.1)) ≈ 75.0 rtol =
-        1e-12
-    sd_ltv = sqrt(5625.0 + sd_u^2)
-    @test footprint_std(Snow.LatLonBox(180.0, -0.5, 1.0, 0.5)) ≈ sd_ltv rtol =
-        1e-12
-    @test footprint_std(Snow.SphericalCap(180.0, -0.5, 2.0)) ≈ sd_ltv rtol =
-        1e-12
-    # Sub-tile cap that misses every tile center uses the enclosing tile
-    @test footprint_std(Snow.SphericalCap(-179.1, -0.1, 0.1)) ≈ 75.0 rtol =
-        1e-12
-    # Polar cap covering full top row with asymmetric longitudes
-    tw_p = zeros(Float64, nx, ny)
-    tmu_p = zeros(Float64, nx, ny)
-    tvar_p = zeros(Float64, nx, ny)
-    tw_p[10, ny] = 2.0
-    tmu_p[10, ny] = 50.0
-    tw_p[250, ny] = 6.0
-    tmu_p[250, ny] = 250.0
-    @test footprint_std(
-        Snow.SphericalCap(15.0, 89.8, 1.5),
-        Snow.TileGrid(tw_p, tmu_p, tvar_p),
-    ) ≈ sqrt(0.25 * 150.0^2 + 0.75 * 50.0^2) rtol = 1e-12
-
+@testset "Topographic relief on masked grids" begin
     # Real geographic masked global_box_domain load & MPI-safe validation
     box = ClimaLand.Domains.global_box_domain(
         Float32;

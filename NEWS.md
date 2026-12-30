@@ -13,6 +13,11 @@ main
   `SnowModel` recovers the previous behavior. The type has a second parameter,
   so scalar instances are `WuWuSnowCoverFractionModel{FT, FT}`.
   PR [#2036](https://github.com/CliMA/ClimaLand.jl/pull/2036)
+- [#2041](https://github.com/CliMA/ClimaLand.jl/pull/2041)
+  ![][badge-🔥behavioralΔ] Moved terrain statistics to ClimaUtilities.
+  On cubed spheres, tiles are weighted by their longitude overlap with the
+  footprint. Inactive nodes have zero relief. The area threshold excludes
+  overlap from coordinate roundoff at tile edges.
 
 v1.17.4
 ----
