@@ -30,6 +30,12 @@ sets
 ```
 where `S_sfc` is the effective saturation at the surface.
 
+### Soil albedo maps
+
+The default wet and dry albedos come from the CLM soil color maps.
+[`ClimaLand.Soil.clm_soil_albedo_parameters`](@ref) averages all four maps
+over the same land pixels to exclude ocean and lake fill values near coasts.
+
 ### Creating a new albedo parameterization
 
 Suppose you want to define a new parameterization which models albedo
@@ -76,6 +82,7 @@ end
 
 ```@docs
 ClimaLand.Soil.CLMTwoBandSoilAlbedo
+ClimaLand.Soil.clm_soil_albedo_parameters
 ClimaLand.Soil.ConstantTwoBandSoilAlbedo
 ClimaLand.Soil.update_albedo!
 ```
