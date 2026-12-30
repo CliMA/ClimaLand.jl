@@ -2,6 +2,9 @@ ClimaLand.jl Release Notes
 ========================
 main
 ----
+- ![][badge-🐛bugfix] `RichardsModel{FT}(domain, forcing)` now assigns specific
+  storativity (`S_s`) and residual water content (`θ_r`) by name, fixing their
+  reversed values with the default retention parameters. [#2032](https://github.com/CliMA/ClimaLand.jl/issues/2032)
 
 v1.17.4
 ----
