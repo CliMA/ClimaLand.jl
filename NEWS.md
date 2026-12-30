@@ -2,6 +2,9 @@ ClimaLand.jl Release Notes
 ========================
 main
 ----
+- ![][badge-✨feature] The bucket model stores the water that a bucket at
+  capacity does not take up in the cache as `p.bucket.runoff` (m/s).
+  PR [#2043](https://github.com/CliMA/ClimaLand.jl/pull/2043)
 - ![][badge-💥breaking] ![][badge-🔥behavioralΔ] `WuWuSnowCoverFractionModel` now
   increases the snow depth scale with subgrid topographic relief,
   `z_eff = z0 * (1 + (σ_topo / σ0)^2)`, which lowers the snow cover fraction in
