@@ -2,6 +2,7 @@ using Test
 import ClimaComms
 ClimaComms.@import_required_backends
 using Statistics
+import ClimaUtilities.TimeVaryingInputs: TimeVaryingInput
 using ClimaCore
 import ClimaParams as CP
 using ClimaLand
@@ -12,6 +13,43 @@ import ClimaLand
 import ClimaLand.Parameters as LP
 
 for FT in (Float32, Float64)
+    @testset "RichardsModel retention parameters, FT = $FT" begin
+        domain = Column(; zlim = (FT(-1), FT(0)), nelements = 2)
+        precip = TimeVaryingInput((t) -> zero(FT))
+        atmos = ClimaLand.PrescribedPrecipitation{FT}(precip)
+        ν = FT(0.45)
+        hydrology_cm = vanGenuchten{FT}(; α = FT(2), n = FT(1.5))
+        K_sat = FT(1e-6)
+        θ_r = FT(0.07)
+        S_s = FT(1e-3)
+        for retention_parameters in
+            ((; ν, hydrology_cm, K_sat, θ_r), (; θ_r, hydrology_cm, K_sat, ν))
+            model = Soil.RichardsModel{FT}(
+                domain,
+                (; atmos);
+                runoff = Soil.Runoff.NoRunoff(),
+                retention_parameters,
+                S_s,
+            )
+            @test model.parameters.S_s === S_s
+            @test model.parameters.θ_r === θ_r
+            @test model.parameters.ν === ν
+            @test model.parameters.K_sat === K_sat
+            @test model.parameters.hydrology_cm === hydrology_cm
+        end
+
+        # Positional inputs retain the original RichardsParameters field order.
+        positional = (ν, hydrology_cm, K_sat, θ_r)
+        model = Soil.RichardsModel{FT}(
+            domain,
+            (; atmos);
+            runoff = Soil.Runoff.NoRunoff(),
+            retention_parameters = positional,
+            S_s,
+        )
+        @test model.parameters === Soil.RichardsParameters(positional..., S_s)
+    end
+
     @testset "Richards equation with flux BCs, FT = $FT" begin
         ν = FT(0.495)
         K_sat = FT(0.0443 / 3600 / 100) # m/s

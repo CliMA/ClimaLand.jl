@@ -361,7 +361,11 @@ function RichardsModel{FT}(
     top_bc = RichardsAtmosDrivenFluxBC(forcing.atmos, runoff)
     bottom_bc = WaterFluxBC((p, t) -> 0.0)
     boundary_conditions = (; top = top_bc, bottom = bottom_bc)
-    parameters = RichardsParameters(retention_parameters..., S_s)
+    parameters = if retention_parameters isa NamedTuple
+        RichardsParameters(; retention_parameters..., S_s)
+    else
+        RichardsParameters(retention_parameters..., S_s)
+    end
     return RichardsModel{FT}(;
         parameters,
         domain,
