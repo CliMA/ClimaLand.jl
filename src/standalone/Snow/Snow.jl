@@ -1,7 +1,7 @@
 module Snow
 import ClimaParams as CP
 import ClimaComms
-import NCDatasets
+import ClimaUtilities.SpaceVaryingInputs: SpaceVaryingInput
 using DocStringExtensions
 import ...Parameters as LP
 using ClimaCore
