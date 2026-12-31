@@ -419,6 +419,7 @@ function auxiliary_types(model::BucketModel{FT}) where {FT}
         FT,
         FT,
         FT,
+        FT,
         ClimaCore.Geometry.WVector{FT},
         FT,
         FT,
@@ -440,11 +441,13 @@ auxiliary_vars(::BucketModel) = (
     :G,
     :snow_melt,
     :infiltration,
+    :runoff,
     :top_bc_wvec,
     :total_energy,
     :total_water,
 )
 auxiliary_domain_names(::BucketModel) = (
+    :surface,
     :surface,
     :surface,
     :surface,
@@ -492,12 +495,14 @@ function make_compute_exp_tendency(model::BucketModel{FT}) where {FT}
         liquid_precip = p.drivers.P_liq
         snow_precip = p.drivers.P_snow
 
-        dY.bucket.Ws = @. -(
+        # Water that a bucket at capacity does not take up, positive when leaving the bucket
+        @. p.bucket.runoff = -(
             liquid_precip +
             p.bucket.snow_cover_fraction * p.bucket.snow_melt +
             (1 - p.bucket.snow_cover_fraction) *
             p.bucket.turbulent_fluxes.vapor_flux - p.bucket.infiltration
-        ) # Equation (3) of the text
+        )
+        dY.bucket.Ws .= p.bucket.runoff # Equation (3) of the text
 
         dY.bucket.σS = @. -(
             snow_precip +

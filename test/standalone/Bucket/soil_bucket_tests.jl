@@ -223,6 +223,14 @@ for FT in (Float32, Float64)
 
             @test -sum(F_water_sfc) ≈ sum(dY.bucket.W .+ dY.bucket.Ws)
             @test -sum(F_sfc) ≈ sum(dY.bucket.T .* ρc_soil)
+
+            # All water runs off a bucket above capacity, and none off one below it
+            @test p.bucket.runoff == ClimaCore.Fields.zeros(surface_space)
+            Y.bucket.W .= 2 .* model.parameters.W_f
+            exp_tendency!(dY, Y, p, t0)
+            F_water_sfc .=
+                FT(precip(t0)) .+ p.bucket.turbulent_fluxes.vapor_flux
+            @test parent(p.bucket.runoff) ≈ -parent(F_water_sfc)
         end
     end
 end
