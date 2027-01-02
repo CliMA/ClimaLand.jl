@@ -7,6 +7,7 @@ main
   per soil layer on the GPU), in the van Genuchten `dψdϑ`, and in the
   Jacobian rows of the soil CO₂ and O₂, the big-leaf canopy energy, and the
   energy conservation of `LandModel`. Float64 results are unchanged.
+  PR [#2044](https://github.com/CliMA/ClimaLand.jl/pull/2044)
 - ![][badge-💥breaking] ![][badge-🔥behavioralΔ] `WuWuSnowCoverFractionModel` now
   increases the snow depth scale with subgrid topographic relief,
   `z_eff = z0 * (1 + (σ_topo / σ0)^2)`, which lowers the snow cover fraction in
