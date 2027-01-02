@@ -1176,7 +1176,7 @@ function ClimaLand.make_compute_jacobian(model::SoilCO2Model{FT}) where {FT}
                 -MatrixFields.LowerDiagonalMatrixRow(p.soilco2.topBC_scratch)
         end
         @. ∂CO2res∂CO2 =
-            float(dtγ) *
+            FT(float(dtγ)) *
             (divf2c_matrix() * p.soilco2.full_bidiag_matrix_scratch) - (I,)
 
         ∂O2res∂O2 = matrix[@name(soilco2.O2), @name(soilco2.O2)]
@@ -1200,7 +1200,7 @@ function ClimaLand.make_compute_jacobian(model::SoilCO2Model{FT}) where {FT}
                 -MatrixFields.LowerDiagonalMatrixRow(p.soilco2.topBC_scratch)
         end
         @. ∂O2res∂O2 =
-            float(dtγ) *
+            FT(float(dtγ)) *
             (divf2c_matrix() * p.soilco2.full_bidiag_matrix_scratch) - (I,)
     end
     return compute_jacobian!

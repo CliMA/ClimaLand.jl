@@ -254,7 +254,7 @@ function ClimaLand.make_compute_jacobian(
         _σ = LP.Stefan(earth_param_set)
         @. ∂LW_n∂T = -2 * 4 * _σ * ϵ_c * Y.canopy.energy.T^3 # ≈ ϵ_ground = 1
         @. ∂Tres∂T =
-            float(dtγ) * MatrixFields.DiagonalMatrixRow(
+            FT(float(dtγ)) * MatrixFields.DiagonalMatrixRow(
                 ifelse(
                     plants_present(area_index.leaf, area_index.stem),
                     (∂LW_n∂T - ∂shf∂T - ∂lhf∂T) / (
