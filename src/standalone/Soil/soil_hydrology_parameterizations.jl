@@ -142,7 +142,7 @@ function dψdϑ(cm::vanGenuchten{FT}, ϑ, ν_eff, θ_r, S_s) where {FT}
     (; α, m, n) = cm
     if S < 1.0
         return FT(
-            1.0 / (α * m * n) / (ν_eff_safe - θ_r) *
+            1 / (α * m * n) / (ν_eff_safe - θ_r) *
             (S^(-1 / m) - 1)^(1 / n - 1) *
             S^(-1 / m - 1),
         )
@@ -300,7 +300,7 @@ a fraction of ice `f_i` is present.
 Only for use with the `EnergyHydrology` model.
 """
 function impedance_factor(f_i::FT, Ω::FT) where {FT}
-    gamma = FT(10.0^(-Ω * f_i))
+    gamma = FT(10)^(-Ω * f_i)
     return gamma
 end
 

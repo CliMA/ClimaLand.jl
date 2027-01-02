@@ -1205,7 +1205,7 @@ function make_compute_jacobian(land::LandModel{FT}) where {FT}
             ∂LW_n∂T = p.canopy.energy.∂LW_n∂T
             ∂Xres∂T = matrix[@name(∫F_vol_e_dt), @name(canopy.energy.T)]
             @. ∂Xres∂T =
-                float(dtγ) * DiagonalMatrixRow((∂LW_n∂T - ∂shf∂T - ∂lhf∂T))
+                FT(float(dtγ)) * DiagonalMatrixRow((∂LW_n∂T - ∂shf∂T - ∂lhf∂T))
         end
 
     end

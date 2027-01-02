@@ -2,6 +2,11 @@ ClimaLand.jl Release Notes
 ========================
 main
 ----
+- ![][badge-🚀performance] ![][badge-🤖precisionΔ] Float32 simulations no
+  longer compute in Float64 in `impedance_factor` (a double-precision `pow`
+  per soil layer on the GPU), in the van Genuchten `dψdϑ`, and in the
+  Jacobian rows of the soil CO₂ and O₂, the big-leaf canopy energy, and the
+  energy conservation of `LandModel`. Float64 results are unchanged.
 - ![][badge-💥breaking] ![][badge-🔥behavioralΔ] `WuWuSnowCoverFractionModel` now
   increases the snow depth scale with subgrid topographic relief,
   `z_eff = z0 * (1 + (σ_topo / σ0)^2)`, which lowers the snow cover fraction in
